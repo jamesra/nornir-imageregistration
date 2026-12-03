@@ -51,16 +51,23 @@ KNOWN_OFFSET_WEIGHT_SCALE = 10.0
 
 def _known_offset_links(known_offsets: Iterable[Any] | None,
                         tileset: MosaicTileset) -> tuple[list[TileOffset], list[tuple[TileOffset, str]]]:
-    """Split the configured known offsets into those translate can apply and those it cannot."""
+    """Split the configured known offsets into those translate can apply and those it cannot.
+
+    A no-overlap row (TileOffset.IsNoOverlap) for a pair that also has a known offset contradicts it and is
+    skipped; the offset is kept.
+    """
     usable: list[TileOffset] = []
     skipped: list[tuple[TileOffset, str]] = []
-    for value in known_offsets or []:
-        offset = TileOffset.FromValue(value)
+    offsets = [TileOffset.FromValue(value) for value in known_offsets or []]
+    with_offset = {o.ID for o in offsets if not o.IsNoOverlap}
+    for offset in offsets:
         missing = [tile_id for tile_id in (offset.A, offset.B) if tile_id not in tileset]
         if missing:
             skipped.append((offset, f"tile(s) {missing} not in the mosaic"))
         elif offset.A == offset.B:
             skipped.append((offset, "both IDs name the same tile"))
+        elif offset.IsNoOverlap and offset.ID in with_offset:
+            skipped.append((offset, "the pair also has a known offset"))
         else:
             usable.append(offset)
 
@@ -77,7 +84,15 @@ def _apply_known_offsets(layout: Layout, known_offsets: Sequence[TileOffset], ti
     Weights are capped at 1 (LayoutPosition.WeightedNetTensionVector asserts it), so the measured
     weights are scaled down instead and the known offsets take weight 1. Relaxation normalizes
     weights per node, so the scaling changes nothing for a node without a known offset.
+
+    A no-overlap row removes the pair's measured spring instead: the two tiles do not overlap, so
+    whatever translate measured between them is a false match.
     """
+    for offset in known_offsets:
+        if offset.IsNoOverlap:
+            layout.RemoveOverlap((offset.A, offset.B))
+
+    known_offsets = [offset for offset in known_offsets if not offset.IsNoOverlap]
     if not known_offsets:
         return
 
@@ -188,6 +203,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         return single_tile_layout, tileset
 
     known_offsets, skipped_known_offsets = _known_offset_links(config.known_offsets, tileset)
+    no_overlap_pairs = {offset.ID for offset in known_offsets if offset.IsNoOverlap}
     failed_pairs: dict[tuple[int, int], str] = {}
     translated_final_layouts: list[Layout] = []
 
@@ -220,7 +236,8 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         non_overlapping_IDs = result.nonoverlapping_tile_IDs
 
         if stage_reported_overlaps is None:
-            stage_reported_overlaps = {to.ID: to.offset for to in new_overlaps}
+            # A pair known not to overlap must not join two groups at its stage offset either.
+            stage_reported_overlaps = {to.ID: to.offset for to in new_overlaps if to.ID not in no_overlap_pairs}
 
         new_or_updated_overlaps = list(new_overlaps)
         new_or_updated_overlaps.extend(updated_overlaps)
@@ -361,7 +378,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         report.groups.extend([int(tile_id)] for tile_id in sorted(tileset.keys()) if tile_id not in grouped)
         report.groups.sort(key=lambda group: (-len(group), group[0]))
         report.failed_pairs = [FailedPair(A=int(a), B=int(b), reason=reason)
-                               for (a, b), reason in sorted(failed_pairs.items())]
+                               for (a, b), reason in sorted(failed_pairs.items()) if (a, b) not in no_overlap_pairs]
         report.set_known_offsets(known_offsets, skipped_known_offsets)
 
     # Create a mosaic file using the tile paths and transforms

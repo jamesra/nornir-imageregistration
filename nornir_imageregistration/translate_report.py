@@ -232,14 +232,18 @@ class TranslateReport:
 
 
 def load_known_offsets(path: str) -> list[TileOffset]:
-    """Return the manual offsets a saved report says translate applied."""
+    """Return the manual offsets a saved report says translate applied, no-overlap rows included."""
     with open(path, encoding='utf-8') as report_file:
         data = json.load(report_file)
-    return [TileOffset(A=int(o['A']), B=int(o['B']), Y=float(o['Y']), X=float(o['X']), Comment=o.get('comment'))
+    return [TileOffset(A=int(o['A']), B=int(o['B']), Y=o['Y'], X=o['X'], Comment=o.get('comment'))
             for o in data.get('known_offsets', [])]
 
 
 def _tile_offset_to_dict(offset: TileOffset) -> dict[str, Any]:
+    """A known offset for the JSON report; a no-overlap row has Y and X null (JSON has no NaN)."""
+    if offset.IsNoOverlap:
+        return {'A': int(offset.A), 'B': int(offset.B), 'Y': None, 'X': None, 'no_overlap': True,
+                'comment': offset.Comment}
     return {'A': int(offset.A), 'B': int(offset.B), 'Y': float(offset.Y), 'X': float(offset.X),
             'comment': offset.Comment}
 

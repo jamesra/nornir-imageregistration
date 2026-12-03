@@ -10,7 +10,10 @@ These tests cut tiles from one smooth texture, so overlapping tiles really match
 - displace one column of tiles far enough that its overlaps vanish, and check a single known
   offset reattaches it where its texture continues;
 - score joins on correct and misplaced layouts, and check only the misplaced one is flagged;
-- round-trip the offsets file and its content checksum.
+- round-trip the offsets file and its content checksum;
+- drop the measured spring of a pair a no-overlap row names (``nan nan``);
+- check the sign convention end to end: an image_overlap answer (B's origin in A's image frame) used as
+  a known offset puts the two tiles' FixedBoundingBoxes exactly that far apart.
 """
 
 from __future__ import annotations
@@ -135,6 +138,74 @@ class TestKnownOffsetsJoinGroups(_TextureTiles):
                                                        _settings([TileOffset(A=1, B=2, Y=0.0, X=float(_STEP))]))
         self.assertLess(self.relative_error(without), 2.0)
         self.assertLess(self.relative_error(with_known), 2.0)
+
+
+class TestNoOverlapRows(_TextureTiles):
+    """A ManualOffsets row ``A B nan nan`` says the pair does not overlap: translate drops its spring."""
+    RIGHT_SEAM: ClassVar[list[tuple[int, int]]] = [(1, 2), (4, 5), (7, 8)]
+
+    def test_dropping_every_spring_across_a_seam_splits_the_groups(self):
+        # Diagonal overlaps are excluded, so only these three pairs join the right column to the rest.
+        known = [TileOffset.CreateNoOverlap(a, b) for a, b in self.RIGHT_SEAM]
+        report = TranslateReport()
+        layout, _ = arrange_mosaic.TranslateTiles2(self.tileset([_true_position(i) for i in range(9)]),
+                                                   _settings(known), report=report)
+        self.assertEqual([[0, 1, 3, 4, 6, 7], [2, 5, 8]], report.groups)
+        self.assertEqual([], report.failed_pairs)
+        self.assertEqual({'A': 1, 'B': 2, 'Y': None, 'X': None, 'no_overlap': True, 'comment': 'no overlap'},
+                         report.known_offsets[0])
+        self.assertEqual(3, len(report.known_offsets))
+        # Nothing places the column against the rest any more, so it stays where it started.
+        self.assertLess(self.relative_error(layout), 2.0)
+
+    def test_one_dropped_spring_leaves_the_rest_holding(self):
+        report = TranslateReport()
+        layout, _ = arrange_mosaic.TranslateTiles2(self.tileset(self.right_column_moved((_TILE // 4, 0))),
+                                                   _settings([TileOffset.CreateNoOverlap(4, 5)]), report=report)
+        self.assertEqual([9], [len(g) for g in report.groups])
+        self.assertLess(self.relative_error(layout), 2.0)
+
+    def test_apply_removes_the_spring_and_leaves_weights_alone(self):
+        layout = nornir_imageregistration.layout.Layout()
+        for tile_id, position in ((1, (0.0, 0.0)), (2, (0.0, 96.0)), (3, (96.0, 0.0))):
+            layout.CreateNode(tile_id, np.array(position))
+        layout.SetOffset(1, 2, np.array([0.0, 96.0]), 0.5)
+        layout.SetOffset(1, 3, np.array([96.0, 0.0]), 0.5)
+        arrange_mosaic._apply_known_offsets(layout, [TileOffset.CreateNoOverlap(2, 1)],
+                                            nornir_imageregistration.mosaic_tileset.MosaicTileset(1.0))
+        self.assertFalse(layout.ContainsOffset((1, 2)))
+        self.assertTrue(layout.ContainsOffset((1, 3)))
+        self.assertEqual(0.5, layout.nodes[1].GetWeight(3))
+
+    def test_a_no_overlap_row_contradicting_a_known_offset_is_skipped(self):
+        known = [TileOffset(A=1, B=2, Y=0.0, X=float(_STEP)), TileOffset.CreateNoOverlap(1, 2)]
+        usable, skipped = arrange_mosaic._known_offset_links(known, self.tileset([_true_position(i) for i in range(9)]))
+        self.assertEqual([known[0]], usable)
+        self.assertEqual([(known[1], 'the pair also has a known offset')], skipped)
+
+
+class TestAnswerSignConvention(_TextureTiles):
+    """An image_overlap answer is B's image origin in A's image frame, full-res [dy, dx]; as a known offset
+    A -> B it must put B's FixedBoundingBox that far from A's on the arranged tiles."""
+
+    def arranged(self, known):
+        return self.tileset(self.right_column_moved((_FAR, 0))).ArrangeTilesWithTranslate(_settings(known))
+
+    @staticmethod
+    def origin(tile) -> np.ndarray:
+        return np.array([tile.FixedBoundingBox.MinY, tile.FixedBoundingBox.MinX])
+
+    def test_an_answer_places_b_where_its_texture_continues(self):
+        # The tiles were cut from one texture at _true_position, so the answer James gives for A=4, B=5
+        # (where 5's texture continues 4's) is 5's cut position minus 4's.
+        answer = _true_position(5) - _true_position(4)
+        for a, b, translate in ((4, 5, answer), (5, 4, -answer)):  # asked either way round
+            with self.subTest(a=a, b=b):
+                tiles = self.arranged([TileOffset(A=a, B=b, Y=translate[0], X=translate[1])])
+                np.testing.assert_allclose(self.origin(tiles[b]) - self.origin(tiles[a]), translate, atol=2.0)
+                for tile_id in (2, 8):  # the rest of the moved column comes along
+                    np.testing.assert_allclose(self.origin(tiles[tile_id]) - self.origin(tiles[0]),
+                                               _true_position(tile_id), atol=2.0)
 
 
 class TestJoinCheck(_TextureTiles):
@@ -314,6 +385,41 @@ class TestOffsetsFile(unittest.TestCase):
         self.assertEqual(MosaicOffsetsChecksum(a), MosaicOffsetsChecksum(b))
         self.assertNotEqual(MosaicOffsetsChecksum(a), MosaicOffsetsChecksum(c))
         self.assertEqual(MosaicOffsetsChecksum([]), MosaicOffsetsChecksum(None))
+
+    def test_a_no_overlap_row_round_trips_as_nan(self):
+        path = os.path.join(self.tmpdir, 'offsets.csv')
+        offsets = [TileOffset(A=1, B=2, Y=12.5, X=-4.0), TileOffset.CreateNoOverlap(5, 3)]
+        SaveMosaicOffsets(offsets, path)
+        with open(path) as f:
+            self.assertEqual(['3', '5', 'nan', 'nan', 'no', 'overlap'], f.read().splitlines()[2].split())
+        loaded = LoadMosaicOffsets(path)
+        self.assertEqual(sorted(offsets), loaded)
+        self.assertTrue(loaded[1].IsNoOverlap)
+        self.assertEqual((3, 5), loaded[1].ID)
+
+    def test_a_row_with_one_nan_is_refused(self):
+        with self.assertRaises(ValueError):
+            TileOffset(A=1, B=2, Y=float('nan'), X=3.0)
+
+    def test_no_overlap_rows_change_the_checksum(self):
+        base = [TileOffset(A=1, B=2, Y=12.5, X=-4.0)]
+        added = base + [TileOffset.CreateNoOverlap(3, 4)]
+        other_pair = base + [TileOffset.CreateNoOverlap(3, 5)]
+        as_offset = base + [TileOffset(A=3, B=4, Y=0.0, X=0.0)]
+        checksums = {MosaicOffsetsChecksum(o) for o in (base, added, other_pair, as_offset)}
+        self.assertEqual(4, len(checksums))
+        self.assertEqual(MosaicOffsetsChecksum(added),
+                         MosaicOffsetsChecksum([TileOffset.CreateNoOverlap(4, 3, Comment='q1'), base[0]]))
+
+    def test_a_saved_report_restores_no_overlap_rows(self):
+        report = TranslateReport()
+        used = [TileOffset(A=1, B=2, Y=12.5, X=-4.0), TileOffset.CreateNoOverlap(3, 4)]
+        report.set_known_offsets(used, [])
+        path = os.path.join(self.tmpdir, 'report.json')
+        report.save(path)
+        with open(path) as f:
+            self.assertNotIn('NaN', f.read())
+        self.assertEqual(used, load_known_offsets(path))
 
     def test_a_saved_report_restores_the_offsets_it_used(self):
         report = TranslateReport()

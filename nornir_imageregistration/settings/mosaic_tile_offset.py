@@ -8,12 +8,24 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 from collections.abc import Iterable
 from typing import Any
 
+NO_OVERLAP_COMMENT = "no overlap"
+
 
 class TileOffset(object):
-    """A known offset from tile A to tile B: B's position minus A's, (Y, X) in full-resolution pixels."""
+    """A known offset from tile A to tile B: B's position minus A's, (Y, X) in full-resolution pixels.
+
+    B's position minus A's is also B's image origin in A's image frame (the review service's image_overlap
+    ``placed`` answer, and crosscheck_pairs' best_dy/best_dx) for tiles of the same size, which a section's
+    tiles are.
+
+    Y and X both NaN (``nan nan`` in the offsets file) say the two tiles do not overlap: translate drops the
+    pair's measured offset instead of setting one (James, 2026-12-03: adjacent tile pairs answered one at a
+    time, "offsets (or no overlaps)", feed the translate relaxation). ``CreateNoOverlap`` builds one.
+    """
 
     @property
     def ID(self):
@@ -43,7 +55,21 @@ class TileOffset(object):
     def Offset(self):
         return self._Y, self._X
 
+    @property
+    def IsNoOverlap(self) -> bool:
+        """True when the row says A and B do not overlap (Y and X are NaN)."""
+        return math.isnan(self._Y)
+
+    @staticmethod
+    def CreateNoOverlap(A, B, Comment: str | None = NO_OVERLAP_COMMENT) -> TileOffset:
+        """A row saying tiles A and B do not overlap."""
+        return TileOffset(A=A, B=B, Y=math.nan, X=math.nan, Comment=Comment)
+
     def __init__(self, A, B, Y, X, Comment=None):
+        Y = math.nan if Y is None else float(Y)
+        X = math.nan if X is None else float(X)
+        if math.isnan(Y) != math.isnan(X):
+            raise ValueError(f"Tile offset {A} -> {B}: Y and X must both be numbers, or both nan for no overlap")
         # The offset runs from A to B, so swapping the IDs must negate it. The loader used to
         # swap A and B without negating, which reversed the offset of any row written B-first.
         if A > B:
@@ -63,17 +89,18 @@ class TileOffset(object):
         if isinstance(value, TileOffset):
             return value
         if isinstance(value, dict):
-            return TileOffset(A=int(value['A']), B=int(value['B']), Y=float(value['Y']), X=float(value['X']),
+            return TileOffset(A=int(value['A']), B=int(value['B']), Y=value['Y'], X=value['X'],
                               Comment=value.get('comment', value.get('Comment')))
         values = list(value)
-        return TileOffset(A=int(values[0]), B=int(values[1]), Y=float(values[2]), X=float(values[3]),
+        return TileOffset(A=int(values[0]), B=int(values[1]), Y=values[2], X=values[3],
                           Comment=values[4] if len(values) > 4 else None)
 
     def __str__(self):
         return f"{self.A:4} {self.B:4} {self.Y:8.1f} {self.X:8.1f}{'' if self.Comment is None else ' ' + self.Comment}\n"
 
     def __eq__(self, other):
-        return self.A == other.A and self.B == other.B and self.X == other.X and self.Y == other.Y and self.Comment == other.Comment
+        same_offset = (self.IsNoOverlap and other.IsNoOverlap) or (self.X == other.X and self.Y == other.Y)
+        return self.A == other.A and self.B == other.B and same_offset and self.Comment == other.Comment
 
     def __ge__(self, other):
         return self.ID.__ge__(other.ID)
@@ -89,7 +116,10 @@ class TileOffset(object):
 
 
 def LoadMosaicOffsets(path: str):
-    """Load tile offsets from a text file; returns list of TileOffset."""
+    """Load tile offsets from a text file; returns list of TileOffset.
+
+    Rows are ``A B Y X [comment]``, space separated; ``A B nan nan no overlap`` says A and B do not overlap.
+    """
     offsets = []
 
     with open(path, 'r') as offsets_file:
@@ -145,6 +175,7 @@ def SaveMosaicOffsets(offsets: list[TileOffset] | None, path: str):
 def MosaicOffsetsChecksum(offsets: Iterable[TileOffset] | None) -> str:
     """Checksum of the offsets' content (IDs and values, not comments or file formatting).
 
+    A no-overlap row enters as ``nan nan``, so adding, removing or changing one changes the checksum too.
     Lets translate tell whether the manual offsets changed or went missing since a mosaic was
     built, which a file timestamp or a checksum of the file's path cannot (#219).
     """
