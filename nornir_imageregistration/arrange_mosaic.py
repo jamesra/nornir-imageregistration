@@ -32,7 +32,9 @@ median. Set from the measured NCC / median of RC1_Crush sections 3 and 4 (ds4, c
 true matches 0.74-1.10 (lowest: the 530-610 recapture tiles of section 4), seam pairs with no
 match anywhere in the overlap 0.13-0.20, and the spurious peaks of section 3's damaged region
 (rows 24-41, measured from a drifting layout in later passes) up to 0.59; at 0.5 those spurious
-links pulled the 21-30 column 250-800 px off its confident pairs. See _FindTileOffsets."""
+links pulled the 21-30 column 250-800 px off its confident pairs. See _FindTileOffsets.
+Measured on ds4 tiles quantized at the level-1 step; since 2026-12-03 ds4 has its own finer step
+(noise_crush.level_params), so the ratio needs re-measuring on rebuilt RC1_Crush 3 and 4."""
 
 TileOverlapDetails = collections.namedtuple('TileOverlapDetails',
                                             'overlap_ID iTile overlapping_rect')

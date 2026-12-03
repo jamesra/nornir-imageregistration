@@ -58,17 +58,32 @@ MIN_CORRECTABLE_GAIN = 0.05
 #   optimize=True      74        71.5   (was used for pyramid levels)
 PNG_COMPRESS_LEVEL = 7
 
+#: How images coarser than level 1 are quantized (James, 2026-12-03). Rule 1: each level has its own 8-bit step and
+#: offset from :func:`level_params`, and is shrunk from the level above in counts, not in codes. Recorded as
+#: ``CrushLevelRule`` on the TilePyramid and Tileset nodes (VolumeData and VikingXML); each of their ``<Level>``
+#: nodes coarser than 1 records its ``CrushStep`` and ``CrushOffset``. Level 1 keeps the section parameters.
+LEVEL_RULE = 1
+LEVEL_RULE_ATTRIB = 'CrushLevelRule'
+#: Pixel fractions of the level-1 code histogram whose counts bound the codes of coarser levels.
+LEVEL_RANGE_FRACTIONS = (0.001, 0.999)
+#: Coarser levels are always stored in 8 bits.
+LEVEL_BITS = 8
+
 # Donoho-Johnstone: MAD / 0.6745 estimates sigma for Gaussian noise.
 _MAD_TO_SIGMA = 0.6745
 
 
 @dataclasses.dataclass(frozen=True)
 class CrushParams:
-    """Section-wide crush parameters; ``counts ~= q * step + step / 2 + offset``."""
+    """Section-wide crush parameters; ``counts ~= q * step + step / 2 + offset``.
+
+    ``step`` and ``offset`` are integers for level 1 (the section's tiles) and floats for the coarser levels of
+    :func:`level_params`.
+    """
     k: float
-    step: int
+    step: int | float
     sigma: float
-    offset: int
+    offset: int | float
     bits: int
     source_dtype: str
     sigma_method: str = SIGMA_METHOD
@@ -252,6 +267,157 @@ def crush(image: NDArray, params: CrushParams, gain: float = 1.0) -> NDArray:
 def uncrush(codes: NDArray, params: CrushParams, dtype: Any = np.float32) -> NDArray:
     """Approximate raw counts from codes: the center of each code's bin."""
     return (np.asarray(codes).astype(np.float64) * params.step + params.step / 2.0 + params.offset).astype(dtype)
+
+
+def level_code_range(params: CrushParams, code_histogram: NDArray) -> tuple[int, int] | None:
+    """
+    Level-1 codes at the ``LEVEL_RANGE_FRACTIONS`` (p0.1, p99.9) of a section's code histogram, or None when empty.
+
+    Bin 0 (the empty section edge and everything clipped below the offset), the top code (everything clipped above
+    it) and the code of the camera's clip value are left out: they hold clipped pixels, not measured tissue.
+    """
+    counts = np.array(code_histogram, dtype=np.float64)
+    if counts.size < 3:
+        return None
+    counts[0] = 0
+    counts[-1] = 0
+    clip = source_clip_value(params.source_dtype)
+    if clip is not None:
+        clip_code = int(max(0, clip - params.offset) // params.step)
+        if 0 < clip_code < counts.size:
+            counts[clip_code] = 0
+    total = float(counts.sum())
+    if total <= 0:
+        return None
+    cumulative = np.cumsum(counts)
+    (low_fraction, high_fraction) = LEVEL_RANGE_FRACTIONS
+    low = int(np.searchsorted(cumulative, total * low_fraction, side='left'))
+    high = int(np.searchsorted(cumulative, total * high_fraction, side='left'))
+    return low, max(low, high)
+
+
+def level_params(params: CrushParams, code_histogram: NDArray, downsample: float) -> CrushParams:
+    """
+    The 8-bit quantization of a section's images at *downsample*, from its level-1 *params* and code histogram.
+
+    Averaging ``downsample x downsample`` pixels divides the noise by *downsample*, so a coarser level resolves
+    steps that the level-1 step (``k * sigma``) rounds away: tissue spanning 17 sigma kept about 5 codes at ds64.
+    With ``lo``, ``hi`` the counts (bin centres, as :func:`uncrush`) of the histogram's p0.1 and p99.9 codes
+    (:func:`level_code_range`):
+
+        step = max(k * sigma / downsample, (hi - lo) / 255),  offset = lo,  bits = 8
+
+    so a level is never finer than its averaged noise and never needs more than 8 bits. Counts outside
+    ``lo``-``hi`` clip at coarse levels only. Level 1 (``downsample <= 1``) returns *params* unchanged.
+    Raises ValueError when the histogram holds no tissue.
+    """
+    downsample = float(downsample)
+    if downsample <= 1:
+        return params
+    code_range = level_code_range(params, code_histogram)
+    if code_range is None:
+        raise ValueError("The code histogram holds no pixels between its clipped codes")
+    (low, high) = (float(v) for v in uncrush(np.asarray(code_range), params, dtype=np.float64))
+    level_max_code = (1 << LEVEL_BITS) - 1
+    step = max(params.k * params.sigma / downsample, (high - low) / level_max_code)
+    if not step > 0:
+        # No measurable noise (sigma 0, a lossless section) and a single code of tissue: any positive step holds it.
+        step = float(params.step) / downsample
+    return dataclasses.replace(params, step=float(step), offset=float(low), bits=LEVEL_BITS)
+
+
+def counts_for_resampling(codes: NDArray, params: CrushParams) -> NDArray:
+    """
+    Float32 counts of *codes* for shrinking a level: :func:`uncrush`, except that code 0 decodes to the offset.
+
+    Code 0 holds every count clipped below the offset (at coarse levels, the empty section edge outside ``lo``), so
+    its bin's lower edge is its value: decoded at the bin centre, empty space climbed one code per coarser level.
+    Computed in float32 (a 4k tile is 64 MB, not 128 MB in float64); counts below 2**24 are exact to 1e-3.
+    """
+    values = np.asarray(codes)
+    counts = values.astype(np.float32)
+    counts *= np.float32(params.step)
+    counts += np.float32(params.step / 2.0 + params.offset)
+    counts[values == 0] = np.float32(params.offset)
+    return counts
+
+
+def quantize_counts(counts: NDArray, params: CrushParams) -> NDArray:
+    """Codes of float *counts*: ``clip(floor((counts - offset) / step), 0, max_code)``, in the storage dtype."""
+    codes = np.floor((np.asarray(counts, dtype=np.float64) - params.offset) / params.step)
+    np.clip(codes, 0, params.max_code, out=codes)
+    return codes.astype(params.storage_dtype)
+
+
+def convert_codes(values: Any, source: CrushParams, target: CrushParams) -> Any:
+    """
+    Codes (or fractional code positions, e.g. a display window) of *source* expressed as codes of *target*.
+
+    Both are the same counts, ``(code + 0.5) * step + offset``; the mapping is linear, so a window or a lookup
+    table built in level-1 codes carries over to any level.
+    """
+    counts = (np.asarray(values, dtype=np.float64) + 0.5) * source.step + source.offset
+    converted = (counts - target.offset) / target.step - 0.5
+    return float(converted) if np.ndim(converted) == 0 else converted
+
+
+def resample_codes(codes: NDArray, source: CrushParams, target: CrushParams, size: tuple[int, int],
+                   box: tuple[float, float, float, float] | None = None,
+                   resample: Image.Resampling = Image.Resampling.LANCZOS) -> NDArray:
+    """
+    Resize codes held in *source* to *size* (width, height) and return codes of *target*.
+
+    The codes are decoded to counts (:func:`counts_for_resampling`), resized in float (Pillow mode ``F``, *box* as
+    in ``Image.resize``) and quantized once with *target* (:func:`quantize_counts`): never rounded to the source
+    step. Host-only: NumPy and Pillow.
+    """
+    return resize_counts_to_codes(counts_for_resampling(codes, source), target, size, box=box, resample=resample)
+
+
+def resize_counts_to_codes(counts: NDArray, target: CrushParams, size: tuple[int, int],
+                           box: tuple[float, float, float, float] | None = None,
+                           resample: Image.Resampling = Image.Resampling.LANCZOS) -> NDArray:
+    """Resize float32 *counts* to *size* (width, height) in Pillow mode ``F`` and quantize them with *target*."""
+    with Image.fromarray(np.asarray(counts, dtype=np.float32)) as image, \
+            image.resize(size, resample=resample, box=box) as resized:
+        shrunk = np.asarray(resized, dtype=np.float32)
+    return quantize_counts(shrunk, target)
+
+
+def level_chunk_text(source_text: str | None, params: CrushParams) -> str:
+    """
+    The ``nornir_crush`` chunk of an image quantized with *params*, made from its source image's chunk.
+
+    Keeps the source's other keys (the tile's ``gain`` from TileGains, a gain-first import's diagnostics) and
+    recomputes ``effective_step`` and ``effective_offset`` (see ``tile_gains.stamp_gain_png``) for the new step.
+    """
+    values: dict[str, Any] = json.loads(source_text) if source_text else {}
+    values.update(dataclasses.asdict(params))
+    gain = values.get('gain')
+    if gain:
+        values['effective_step'] = params.step / gain
+        values['effective_offset'] = (params.step / 2.0 + params.offset) / gain
+    return json.dumps(values, sort_keys=True)
+
+
+def shrink_crushed_file(source_path: str, target_path: str, scale: float, source: CrushParams,
+                        target: CrushParams) -> None:
+    """
+    Shrink one crushed image file by *scale* into an image quantized with *target* (see :func:`resample_codes`).
+
+    The source is decoded with the parameters in its own ``nornir_crush`` chunk (what it holds), else with
+    *source*. The output size is the source size times *scale*, rounded, as ``nornir_imageregistration.Shrink``.
+    Its chunk is the source's, with *target*'s parameters (:func:`level_chunk_text`). Top-level and picklable for
+    process pools. Host-only: file I/O.
+    """
+    with Image.open(source_path) as im:
+        source_text = getattr(im, 'text', {}).get(PNG_TEXT_KEY)
+        codes = np.asarray(im)
+        size = (round(im.size[0] * scale), round(im.size[1] * scale))
+    held = CrushParams.from_json(source_text) if source_text else source
+    shrunk = resample_codes(codes, held, target, (max(1, size[0]), max(1, size[1])))
+    del codes
+    save_crushed_png(target_path, shrunk, target, level_chunk_text(source_text, target))
 
 
 def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corrected: bool = True) -> str:

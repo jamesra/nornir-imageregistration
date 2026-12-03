@@ -30,7 +30,8 @@ import nornir_pools
 import nornir_shared.files
 import nornir_imageregistration.temporaryfiles as temporaryfiles
 from nornir_imageregistration.exceptions import MissingTilesetInputError, as_missing_tileset_error
-from nornir_imageregistration.noise_crush import PNG_COMPRESS_LEVEL, PNG_TEXT_KEY, CrushParams
+from nornir_imageregistration.noise_crush import PNG_COMPRESS_LEVEL, PNG_TEXT_KEY, CrushParams, counts_for_resampling, \
+    level_chunk_text, resize_counts_to_codes
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,12 @@ def _max_code_of_crush_chunk(chunk_json: str) -> int:
     return CrushParams.from_json(chunk_json).max_code
 
 
+@functools.lru_cache(maxsize=16)
+def _params_of_crush_chunk(chunk_json: str) -> CrushParams:
+    """Parameters of a ``nornir_crush`` chunk, parsed once per level rather than per tile."""
+    return CrushParams.from_json(chunk_json)
+
+
 class TileMemoryCache:
     """Encoded tiles (PNG file bytes) of one pyramid level held in RAM, keyed by file name.
 
@@ -243,7 +250,8 @@ def CreateOneTilesetTileWithPillowOverNetwork(TileDims: tuple[int, int],
                                               move_to_destination: Callable[[str, str], None] | None = None,
                                               source_tile_names: AbstractSet[str] | None = None,
                                               memory_inputs: TileMemoryCache | None = None,
-                                              memory_outputs: TileMemoryCache | None = None):
+                                              memory_outputs: TileMemoryCache | None = None,
+                                              crush_params: CrushParams | None = None):
     """Copy files to a local temp directory before access to improve IO over the network since Pillow tends to issue lots
        of small IO calls instead of reading the entire file.
        The temporary files are not removed so the next tileset level can utilize the local data.
@@ -267,6 +275,8 @@ def CreateOneTilesetTileWithPillowOverNetwork(TileDims: tuple[int, int],
            the local file and released once the output tile is built.
        :param memory_outputs: When given, the output tile is encoded to memory, stored here for the next level and handed
            to ``move_to_destination`` as bytes; nothing is written to the local output directory.
+       :param crush_params: The output level's quantization (``noise_crush.level_params``) for crushed tiles; see
+           :func:`CreateOneTilesetTileWithPillow`.
        """
 
     should_cleanup_executor = executor is None
@@ -333,11 +343,12 @@ def CreateOneTilesetTileWithPillowOverNetwork(TileDims: tuple[int, int],
         built: list[bytes] = []
         if memory_outputs is not None:
             CreateOneTilesetTileWithPillow(TileDims, temp_TopLeft, temp_TopRight, temp_BottomLeft, temp_BottomRight,
-                                           OutputFileFullPath, executor=executor, output_sink=built.append)
+                                           OutputFileFullPath, executor=executor, output_sink=built.append,
+                                           crush_params=crush_params)
             tile_written = bool(built)
         else:
             CreateOneTilesetTileWithPillow(TileDims, temp_TopLeft, temp_TopRight, temp_BottomLeft, temp_BottomRight,
-                                           temp_output, executor=executor)
+                                           temp_output, executor=executor, crush_params=crush_params)
             tile_written = os.path.exists(temp_output)
 
         if not tile_written:
@@ -398,7 +409,8 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
                                    BottomRight: str | bytes,
                                    OutputFileFullPath: str,
                                    executor: ThreadPoolExecutor | None = None,
-                                   output_sink: Callable[[bytes], None] | None = None):
+                                   output_sink: Callable[[bytes], None] | None = None,
+                                   crush_params: CrushParams | None = None):
     """Create a single tile by merging four tiles from a higher resolution and downsampling
     :param TileDims: (Height, Width) of tiles
     :param TopLeft: Path to top-left tile, or its encoded bytes
@@ -408,6 +420,9 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
     :param OutputFileFullPath: Path to save the output tile
     :param output_sink: When given, the encoded output tile is passed to it and nothing is written to
         OutputFileFullPath, which then only names the tile in messages.
+    :param crush_params: For crushed tiles, the output level's quantization (``noise_crush.level_params``): the
+        sources are decoded to counts with their chunk's parameters, shrunk in float and quantized with these. None
+        copies the codes through Lanczos (the output keeps the sources' chunk).
     """
 
     should_cleanup_executor = executor is None
@@ -421,6 +436,7 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
         # Crushed tiles keep their codes through Lanczos; the output carries a source's nornir_crush chunk.
         # Every tile of a tileset has the section quanta with gain 1, so any source's chunk is the right one.
         crush_texts: list[str] = []
+        quadrant_texts: dict[Quadrant, str] = {}  # each source's chunk, to decode it to counts (level rule)
 
         def load_and_validate_tile(tile_path: str | bytes, position: Quadrant) -> Image.Image | None:
             """
@@ -440,6 +456,7 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
                     crush_text = getattr(source, 'text', {}).get(PNG_TEXT_KEY)
                 if crush_text:
                     crush_texts.append(crush_text)
+                    quadrant_texts[position] = crush_text
                 if img.size[0] != TileSize[0] or img.size[1] != TileSize[1]:
                     raise ValueError(
                         f"Existing tile {tile_path} with size {img.size} does not match requested size {TileSize} at {position}")
@@ -505,10 +522,29 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
             return
 
         resize_size = (int(TileSize[0]), int(TileSize[1]))  # Convert numpy array to tuple of ints
-        imFinal = imComposite.resize(resize_size, resample=Image.Resampling.LANCZOS)  # type: ignore[union-attr]
+        if crush_texts and crush_params is not None:
+            # Level rule (noise_crush.LEVEL_RULE): shrink in counts, quantize with this level's own parameters. Each
+            # source is decoded with its own chunk: a level being rebuilt can still meet a local copy quantized the old
+            # way. An absent quadrant is empty space, code 0, which decodes to the offset.
+            first = _params_of_crush_chunk(crush_texts[0])
+            counts = numpy.full((int(DoubleTileSize[1]), int(DoubleTileSize[0])), first.offset, dtype=numpy.float32)
+            for quadrant, ((x0, y0), _path) in tile_positions.items():
+                img = loaded_tiles.get(quadrant)
+                if img is None:
+                    continue
+                text = quadrant_texts.get(quadrant)
+                counts[y0:y0 + int(TileSize[1]), x0:x0 + int(TileSize[0])] = counts_for_resampling(
+                    numpy.asarray(img), _params_of_crush_chunk(text) if text else first)
+            imFinal = Image.fromarray(resize_counts_to_codes(counts, crush_params, resize_size))
+            del counts
+        else:
+            imFinal = imComposite.resize(resize_size, resample=Image.Resampling.LANCZOS)  # type: ignore[union-attr]
         try:
             pnginfo = None
-            if crush_texts:
+            if crush_texts and crush_params is not None:
+                pnginfo = PngInfo()
+                pnginfo.add_text(PNG_TEXT_KEY, level_chunk_text(crush_texts[0], crush_params))
+            elif crush_texts:
                 # Lanczos rings past the top code at sharp edges; codes above max_code do not exist.
                 max_code = _max_code_of_crush_chunk(crush_texts[0])
                 final_codes = numpy.asarray(imFinal)
