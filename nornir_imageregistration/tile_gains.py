@@ -545,7 +545,10 @@ def _find_crush_chunk(f, path: str) -> tuple[int, int, dict] | None:
 
 
 def read_gain_png(path: str) -> float | None:
-    """The gain in a tile's ``nornir_crush`` chunk (header-only read), or None when it has no chunk or no gain yet."""
+    """The gain in a tile's ``nornir_crush`` chunk (header-only read), or None when it has no chunk or no gain yet.
+
+    This is the TileGains stage's ``gain`` (operations/tilegains.py), stamped after import. The import's own gain
+    solve is stored under ``noise_crush.IMPORT_GAIN_KEY`` ('import_gain'); read that key to judge the import solve."""
     with open(path, 'rb') as f:
         found = _find_crush_chunk(f, path)
     if found is None or 'gain' not in found[2]:
