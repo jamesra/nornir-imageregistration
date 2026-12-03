@@ -517,6 +517,11 @@ CRUSH_PNG_TEXT_KEY = 'nornir_crush'
 _PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
+#: Read buffer for opening a tile to find its chunks.  Python's default is the file system's block size, 1 MB on the
+#: build hosts' CIFS mounts, so a header-only read fetched 1 MB per tile (RC3, 2026-12-03: 1.4 TB for one volume).
+_HEADER_BUFFER_BYTES = 8192
+
+
 def _find_crush_chunk(f, path: str) -> tuple[int, int, dict] | None:
     """
     Offset, data length and parsed JSON of the ``nornir_crush`` chunk of the open PNG ``f``, or None without one.
@@ -549,7 +554,7 @@ def read_gain_png(path: str) -> float | None:
 
     This is the TileGains stage's ``gain`` (operations/tilegains.py), stamped after import. The import's own gain
     solve is stored under ``noise_crush.IMPORT_GAIN_KEY`` ('import_gain'); read that key to judge the import solve."""
-    with open(path, 'rb') as f:
+    with open(path, 'rb', buffering=_HEADER_BUFFER_BYTES) as f:
         found = _find_crush_chunk(f, path)
     if found is None or 'gain' not in found[2]:
         return None
@@ -567,7 +572,7 @@ def stamp_gain_png(path: str, gain: float) -> bool:
     that, so a rerun with unchanged gains reads a few hundred bytes per tile, not its pixel data. A changed gain still
     copies the rest of the file once (streamed). Host-only: file I/O.
     """
-    with open(path, 'rb') as f:
+    with open(path, 'rb', buffering=_HEADER_BUFFER_BYTES) as f:
         found = _find_crush_chunk(f, path)
         if found is None:
             return False
