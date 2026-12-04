@@ -32,6 +32,12 @@ except ImportError:
 epsilon = np.finfo(float).eps
 
 
+def assert_angles_almost_equal_mod_2pi(test: unittest.TestCase, expected: float, actual: float, places: int = 3) -> None:
+    """Assert two angles (radians) are the same rotation: pi and -pi + epsilon compare equal."""
+    wrapped_error = (expected - actual + np.pi) % (2 * np.pi) - np.pi
+    test.assertAlmostEqual(wrapped_error, 0, places=places, msg=f"angles {expected} and {actual} differ modulo 2*pi")
+
+
 class TestLinearFit(unittest.TestCase):
 
     @hypothesis.given(x=arrays(np.float64, 10, elements=st.floats(0, 10), unique=True),
@@ -482,9 +488,7 @@ class TestLinearFit(unittest.TestCase):
         if estimated_angle <= -np.pi:
             estimated_angle += np.pi * 2
 
-        # Compare modulo 2*pi: an input of pi can come back as -pi + epsilon, which is the same rotation.
-        wrapped_angle_error = (angle - estimated_angle + np.pi) % (2 * np.pi) - np.pi
-        self.assertAlmostEqual(wrapped_angle_error, 0, places=3)
+        assert_angles_almost_equal_mod_2pi(self, angle, estimated_angle, places=3)
 
         ###################################################################################
         # Determine if the transform is reflected
@@ -604,7 +608,7 @@ class TestLinearFit(unittest.TestCase):
             scalar=estimated_transform_components.scale,
             flip_ud=estimated_transform_components.reflected)
 
-        self.assertAlmostEqual(angle, estimated_transform_components.angle, places=3)
+        assert_angles_almost_equal_mod_2pi(self, angle, estimated_transform_components.angle, places=3)
         self.assertAlmostEqual(scale, estimated_transform_components.scale, places=3)
         self.assertEqual(flip_ud, estimated_transform_components.reflected)
 
