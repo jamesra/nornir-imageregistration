@@ -172,6 +172,38 @@ class TestIO(setup_imagetest.TransformTestBase):
                                    verbose=True)
 
 
+class TestGridTransformPointCount(unittest.TestCase):
+    """A GridTransform must hold exactly one point per declared grid node."""
+
+    @staticmethod
+    def _grid_string(x_dim: int, y_dim: int, num_points: int) -> str:
+        """ITK grid string declaring (x_dim+1)x(y_dim+1) nodes over a 100x100 image, holding num_points points."""
+        vp = []
+        for i in range(num_points):
+            vp += [float(i % (x_dim + 1)) * 10.0, float(i // (x_dim + 1)) * 10.0]
+        vp_text = ' '.join(f'{v:g}' for v in vp)
+        return f"GridTransform_double_2_2 vp {len(vp)} {vp_text} fp 7 0 {y_dim} {x_dim} 0 0 100 100"
+
+    def test_full_grid_parses(self):
+        transform = factory.LoadTransform(self._grid_string(2, 2, 9), 1)
+        assert isinstance(transform, IControlPoints)
+        self.assertEqual(nornir_imageregistration.EnsureNumpyArray(transform.TargetPoints).shape, (9, 2))
+
+    def test_short_grid_raises(self):
+        """A short grid used to be padded with (0, 0) points, which duplicated points and broke the RBF refine."""
+        with self.assertRaises(ValueError) as ctx:
+            factory.LoadTransform(self._grid_string(2, 2, 8), 1)
+        message = str(ctx.exception)
+        self.assertIn("3x3 grid (9 points", message)
+        self.assertIn("holds 16 variable parameters (8 points)", message)
+        self.assertIn("GridTransform_double_2_2 vp 16", message)
+
+    def test_long_grid_raises(self):
+        with self.assertRaises(ValueError) as ctx:
+            factory.LoadTransform(self._grid_string(2, 2, 10), 1)
+        self.assertIn("holds 20 variable parameters (10 points)", str(ctx.exception))
+
+
 if __name__ == "__main__":
     # import sys;sys.argv = ['', 'Test.testName']
     unittest.main()

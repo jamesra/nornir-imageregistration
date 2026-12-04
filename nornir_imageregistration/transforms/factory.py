@@ -8,7 +8,6 @@ The factory is focused on the loading and saving of transforms
 
 from collections.abc import Iterable
 from typing import Sequence
-import math
 import numpy as np
 
 try:
@@ -210,23 +209,34 @@ def LoadTransform(Transform: str, pixelSpacing: float | None = None) -> ITransfo
     raise ValueError(f"LoadTransform was passed an unknown transform type: {transformType}")
 
 
-def _verify_grid_dimension_and_variable_parameters_match(grid_dim: tuple[int, int], variable_parameters: list[float]) -> None:
-    """Ensure grid point count is consistent with the number of variable parameters (2 per point).
+def _verify_grid_dimension_and_variable_parameters_match(grid_dim: tuple[int, int], variable_parameters: list[float],
+                                                         parts: Sequence[str] | None = None) -> None:
+    """Ensure the variable parameters hold exactly one (X, Y) point per declared grid node.
 
-    ITK grid transforms sometimes store fewer displacement vectors than the declared grid size
-    (e.g. boundary nodes that fall outside the image are omitted). We therefore accept any
-    num_vp_points <= num_grid_points.  More points than the declared grid is always an error.
+    A grid transform assigns its points to grid nodes by position in the list, so a list that is
+    short (or long) by any amount has no defined node for some points. Padding the missing nodes
+    once created duplicate points that broke the RBF refine, so a mismatch is an error.
 
-    :param grid_dim: (width, height) or (rows, cols) of the grid.
+    :param grid_dim: (width, height) of the grid in nodes.
     :param variable_parameters: List of variable parameters (2 per grid point).
-    :raises ValueError: If len(variable_parameters) / 2 exceeds the declared grid point count.
+    :param parts: Whitespace-split transform text, quoted (shortened) in the error message.
+    :raises ValueError: If the parameter count is not 2 * width * height.
     """
-    num_grid_points = math.prod(grid_dim)
-    num_vp_points = len(variable_parameters) / 2
-    if num_vp_points > num_grid_points:
-        grid_height, grid_width = grid_dim[0], grid_dim[1]
-        raise ValueError(
-            f"The grid transform has {num_vp_points} points but declares a grid of {grid_width}x{grid_height} = {num_grid_points} points")
+    grid_width, grid_height = grid_dim[0], grid_dim[1]
+    num_grid_points = grid_width * grid_height
+    if len(variable_parameters) == num_grid_points * 2:
+        return
+
+    text = ''
+    if parts is not None:
+        text = ' '.join(parts)
+        if len(text) > 160:
+            text = text[:120] + ' ... ' + text[-35:]
+        text = f": {text}"
+    raise ValueError(
+        f"GridTransform declares a {grid_width}x{grid_height} grid ({num_grid_points} points, "
+        f"{num_grid_points * 2} variable parameters) but holds {len(variable_parameters)} variable parameters "
+        f"({len(variable_parameters) / 2:g} points){text}")
 
 
 def ParseGridTransform(parts, pixelSpacing: float | None = None):
@@ -241,14 +251,7 @@ def ParseGridTransform(parts, pixelSpacing: float | None = None):
     gridWidth = int(FixedParameters[2]) + 1
     gridHeight = int(FixedParameters[1]) + 1
 
-    _verify_grid_dimension_and_variable_parameters_match((gridWidth, gridHeight), VariableParameters)
-
-    # Sparse ITK grids omit trailing boundary nodes; pad with zeros (zero displacement = node at its
-    # regular grid position) so ITKGridDivision receives the full expected point count.
-    num_grid_points = gridWidth * gridHeight
-    expected_vp_len = num_grid_points * 2
-    if len(VariableParameters) < expected_vp_len:
-        VariableParameters = list(VariableParameters) + [0.0] * (expected_vp_len - len(VariableParameters))
+    _verify_grid_dimension_and_variable_parameters_match((gridWidth, gridHeight), VariableParameters, parts)
 
     ImageWidth = float(FixedParameters[5]) * pixelSpacing
     ImageHeight = float(FixedParameters[6]) * pixelSpacing
