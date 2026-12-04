@@ -482,7 +482,9 @@ class TestLinearFit(unittest.TestCase):
         if estimated_angle <= -np.pi:
             estimated_angle += np.pi * 2
 
-        self.assertAlmostEqual(angle, estimated_angle, places=3)
+        # Compare modulo 2*pi: an input of pi can come back as -pi + epsilon, which is the same rotation.
+        wrapped_angle_error = (angle - estimated_angle + np.pi) % (2 * np.pi) - np.pi
+        self.assertAlmostEqual(wrapped_angle_error, 0, places=3)
 
         ###################################################################################
         # Determine if the transform is reflected

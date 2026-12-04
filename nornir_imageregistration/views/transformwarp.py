@@ -80,6 +80,10 @@ class TransformWarpView:
         else:
             points = self.transform.TargetPoints  # type: ignore[reportAttributeAccessIssue]
 
+        # Host boundary: matplotlib needs NumPy; GPU transforms (e.g. *_GPUComponent) hold CuPy points.
+        points = nornir_imageregistration.EnsureNumpyArray(points)
+        triangles = nornir_imageregistration.EnsureNumpyArray(self.transform.FixedTriangles)  # type: ignore[reportAttributeAccessIssue]
+
         # plotTriangulation = mtri.Triangulation(points[:,1], points[:,0], self.transform.FixedTriangles)
 
         # interp_cubic_min_E = mtri.CubicTriInterpolator(plotTriangulation, measurement, kind='min_E')
@@ -91,7 +95,7 @@ class TransformWarpView:
         ax1.set_aspect('equal')
         ax1.axis('off')
         # ax1.triplot(points[:,1], points[:,0], transform.FixedTriangles)
-        tpc = ax1.tripcolor(points[:, 1], points[:, 0], self.transform.FixedTriangles, measurement, vmin=0,  # type: ignore[reportCallIssue, reportAttributeAccessIssue]
+        tpc = ax1.tripcolor(points[:, 1], points[:, 0], triangles, measurement, vmin=0,  # type: ignore[reportCallIssue]
                             vmax=maxAngle, shading='gouraud')
 
         cbar = fig1.colorbar(tpc)
