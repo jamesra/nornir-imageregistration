@@ -36,7 +36,11 @@ from nornir_imageregistration.env_flags import env_flag, is_basic_falsey, is_bas
 from nornir_imageregistration.nearest_neighbor import build_nearest_neighbor_index
 from nornir_imageregistration.grid_subdivision import ITKGridDivision
 from nornir_imageregistration.transforms import float_to_shortest_string
-from nornir_imageregistration.transforms.controlpointbase import ControlPointBase, ControlPointBase_GPUComponent
+from nornir_imageregistration.transforms.controlpointbase import (
+    ControlPointBase,
+    ControlPointBase_GPUComponent,
+    _select_point_pairs_in_rect,
+)
 from .base import ITransformScaling, ITransformRelativeScaling, \
     ITransformTranslation, \
     TransformType, ITransformTargetRotation, ITargetSpaceControlPointEdit, IGridTransform, \
@@ -456,6 +460,17 @@ def _forward_transform_with_linear_nd_fallback(
         return trans_points
 
 
+def _grid_point_pairs_in_rect(point_pairs: NDArray[np.floating], query_yx: NDArray[np.floating],
+                              bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
+    """Return rows of *point_pairs* whose *query_yx* lie inside *bounds* (inclusive), or None.
+
+    Grid transforms compare in float64, as the per-point ``Rectangle.contains`` loop they used
+    before did: the query is widened on its own backend so the float64 bounds are not rounded to
+    the control points' float32 (see ``_select_point_pairs_in_rect``).
+    """
+    return _select_point_pairs_in_rect(point_pairs, query_yx.astype(np.float64), bounds)
+
+
 class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTranslation,
                     ITransformTargetRotation, ITargetSpaceControlPointEdit,
                     IGridTransform, ITriangulatedTargetSpace, ControlPointBase):
@@ -615,31 +630,7 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
 
     def GetPointPairsInRect(self, points: NDArray[np.floating],
                             bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        OutputPoints = None
-
-        bounds = nornir_imageregistration.Rectangle.PrimitiveToRectangle(bounds).ToArray()
-
-        included_rows = []
-        for iPoint in range(0, points.shape[0]):
-            y, x = points[iPoint, :]
-            if nornir_imageregistration.Rectangle.contains(bounds, (y, x)):
-                included_rows.append(iPoint)
-
-        OutputPoints = self._points[included_rows, :]
-
-        if OutputPoints is not None:
-            if OutputPoints.ndim == 1:
-                OutputPoints = np.reshape(OutputPoints, (1, OutputPoints.shape[0]))
-
-        return OutputPoints
-
-    def GetFixedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.TargetPoints, bounds)
-
-    def GetWarpedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.SourcePoints, bounds)
+        return _grid_point_pairs_in_rect(self._points, points, bounds)
 
     def GetPointPairsInFixedRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
         """bounds = [bottom left top right]"""
@@ -950,32 +941,7 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
 
     def GetPointPairsInRect(self, points: NDArray[np.floating],
                             bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        OutputPoints = None
-
-        bounds = nornir_imageregistration.Rectangle.PrimitiveToRectangle(bounds).ToArray()
-
-        for iPoint in range(0, points.shape[0]):
-            y, x = points[iPoint, :]
-            if nornir_imageregistration.Rectangle.contains(bounds, (y, x)):
-                PointPair = self._points[iPoint, :]
-                if OutputPoints is None:
-                    OutputPoints = PointPair
-                else:
-                    OutputPoints = cp.vstack((OutputPoints, PointPair))
-
-        if OutputPoints is not None:
-            if OutputPoints.ndim == 1:
-                OutputPoints = cp.reshape(OutputPoints, (1, OutputPoints.shape[0]))
-
-        return OutputPoints
-
-    def GetFixedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.TargetPoints, bounds)
-
-    def GetWarpedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.SourcePoints, bounds)
+        return _grid_point_pairs_in_rect(self._points, points, bounds)
 
     def GetPointPairsInFixedRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
         """bounds = [bottom left top right]"""
@@ -1284,32 +1250,7 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
 
     def GetPointPairsInRect(self, points: NDArray[np.floating],
                             bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        OutputPoints = None
-
-        bounds = nornir_imageregistration.Rectangle.PrimitiveToRectangle(bounds).ToArray()
-
-        for iPoint in range(0, points.shape[0]):
-            y, x = points[iPoint, :]
-            if nornir_imageregistration.Rectangle.contains(bounds, (y, x)):
-                PointPair = self._points[iPoint, :]
-                if OutputPoints is None:
-                    OutputPoints = PointPair
-                else:
-                    OutputPoints = cp.vstack((OutputPoints, PointPair))
-
-        if OutputPoints is not None:
-            if OutputPoints.ndim == 1:
-                OutputPoints = cp.reshape(OutputPoints, (1, OutputPoints.shape[0]))
-
-        return OutputPoints
-
-    def GetFixedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.TargetPoints, bounds)
-
-    def GetWarpedPointsInRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
-        """bounds = [bottom left top right]"""
-        return self.GetPointPairsInRect(self.SourcePoints, bounds)
+        return _grid_point_pairs_in_rect(self._points, points, bounds)
 
     def GetPointPairsInFixedRect(self, bounds: nornir_imageregistration.Rectangle | NDArray[np.floating]):
         """bounds = [bottom left top right]"""
