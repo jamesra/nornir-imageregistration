@@ -173,7 +173,36 @@ def _int_image_to_unit_float(image: NDArray, dtype: DTypeLike) -> NDArray:
     return scaled
 
 
+def _attach_shared_memory_image(meta: nornir_imageregistration.Shared_Mem_Metadata) -> NDArray:
+    """Attach to the named shared memory block *meta* describes and return a NumPy view of it.
+
+    The view is read-only when *meta* is. It holds its own handle, recorded in
+    ``__known_shared_memory_allocations`` and closed by a finalizer when the view is garbage collected.
+    """
+    shared_mem = shared_memory.SharedMemory(name=meta.name, create=False)
+    image = np.ndarray(meta.shape, dtype=meta.dtype, buffer=shared_mem.buf)
+    image.setflags(write=not meta.readonly)
+    finalizer = weakref.finalize(image, nornir_imageregistration.close_shared_memory, shared_mem)
+    __known_shared_memory_allocations[shared_mem.name] = shared_mem, finalizer
+    return image
+
+
+def _open_memmap_image(meta: memmap_metadata, dtype: DTypeLike | None) -> np.memmap | NDArray:
+    """Open the memmap file *meta* describes in its mode.
+
+    A *dtype* other than the file's gives a cast copy, not a view; integers are not scaled to 0..1.
+    """
+    image = np.memmap(meta.path, dtype=meta.dtype, mode=meta.mode, shape=meta.shape)  # type: ignore[call-overload]
+    if dtype is not None and dtype != meta.dtype:
+        image = image.astype(dtype=dtype, copy=False)
+    return image
+
+
 def ImageParamToNumpyImageArray(imageparam: ImageLike, dtype=None) -> NDArray | np.memmap:
+    """Return *imageparam* (array, image path, shared memory or memmap metadata) as a host NumPy array.
+
+    An integer array asked for as float is scaled to 0..1; shared memory keeps its own dtype.
+    """
     image = None
     if isinstance(imageparam, cp.ndarray):
         imageparam = nornir_imageregistration.EnsureNumpyArray(imageparam, dtype)  # type: ignore[arg-type]
@@ -190,18 +219,9 @@ def ImageParamToNumpyImageArray(imageparam: ImageLike, dtype=None) -> NDArray | 
         image = LoadImage(imageparam, dtype=dtype)
         image = nornir_imageregistration.EnsureNumpyArray(image, dtype)
     elif isinstance(imageparam, nornir_imageregistration.Shared_Mem_Metadata):
-        shared_mem = shared_memory.SharedMemory(name=imageparam.name, create=False)
-        image = np.ndarray(imageparam.shape, dtype=imageparam.dtype, buffer=shared_mem.buf)
-        image.setflags(write=not imageparam.readonly)
-        finalizer = weakref.finalize(image, nornir_imageregistration.close_shared_memory, shared_mem)
-        __known_shared_memory_allocations[shared_mem.name] = shared_mem, finalizer
+        image = _attach_shared_memory_image(imageparam)
     elif isinstance(imageparam, memmap_metadata):
-        if dtype is None:
-            dtype = imageparam.dtype
-
-        image = np.memmap(imageparam.path, dtype=imageparam.dtype, mode=imageparam.mode, shape=imageparam.shape)  # type: ignore[call-overload]
-        if dtype != imageparam.dtype:
-            image = image.astype(dtype=dtype, copy=False)
+        image = _open_memmap_image(imageparam, dtype)
 
     if image is None:
         raise ValueError("Image param %s is not a numpy array or image file" % (str(imageparam)))
@@ -210,6 +230,11 @@ def ImageParamToNumpyImageArray(imageparam: ImageLike, dtype=None) -> NDArray | 
 
 
 def ImageParamToImageArray(imageparam: ImageLike, dtype=None) -> NDArray:
+    """Return *imageparam* (array, image path, shared memory or memmap metadata) as an image array.
+
+    NumPy and CuPy arrays keep their backend; an integer array asked for as float is scaled to 0..1.
+    Shared memory and memmap metadata always give host NumPy arrays.
+    """
     image = None
     xp = nornir_imageregistration.GetComputationModule()
 
@@ -226,18 +251,9 @@ def ImageParamToImageArray(imageparam: ImageLike, dtype=None) -> NDArray:
         image = LoadImage(imageparam, dtype=dtype)
     elif isinstance(imageparam, nornir_imageregistration.Shared_Mem_Metadata):
         # POSIX shared memory is host memory; always use NumPy views (explicit CPU boundary).
-        shared_mem = shared_memory.SharedMemory(name=imageparam.name, create=False)
-        image = np.ndarray(imageparam.shape, dtype=imageparam.dtype, buffer=shared_mem.buf)
-        image.setflags(write=not imageparam.readonly)
-        finalizer = weakref.finalize(image, nornir_imageregistration.close_shared_memory, shared_mem)
-        __known_shared_memory_allocations[shared_mem.name] = shared_mem, finalizer
+        image = _attach_shared_memory_image(imageparam)
     elif isinstance(imageparam, memmap_metadata):
-        if dtype is None:
-            dtype = imageparam.dtype
-
-        image = np.memmap(imageparam.path, dtype=imageparam.dtype, mode=imageparam.mode, shape=imageparam.shape)  # type: ignore[call-overload]
-        if dtype != imageparam.dtype:
-            image = image.astype(dtype=dtype, copy=False)
+        image = _open_memmap_image(imageparam, dtype)
 
     if image is None:
         raise ValueError("Image param %s is not a numpy array or image file" % (str(imageparam)))
