@@ -57,7 +57,7 @@ class TestStripOutOfMemoryRetry(unittest.TestCase):
         with mock.patch.object(nornir_imageregistration, 'GetActiveComputationLib',
                                return_value=nornir_imageregistration.ComputationLib.cupy), \
                 mock.patch.object(mosaic_tileset, '_GPU_OOM_RETRY_WAITS_S', (0.0, 0.0)), \
-                mock.patch.object(mosaic_tileset, '_release_gpu_cache', side_effect=released), \
+                mock.patch.object(nornir_imageregistration, 'ReleaseCupyMemoryPools', side_effect=released), \
                 mock.patch.object(mosaic_tileset.time, 'sleep'):
             yielded = list(self.tileset.GenerateOptimizedTiles(tile_dims=(32, 32), max_temp_image_area=32 * 32,
                                                                target_space_scale=1.0,

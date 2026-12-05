@@ -46,18 +46,6 @@ def _is_gpu_out_of_memory(exc: BaseException) -> bool:
                                              'CUBLAS_STATUS_ALLOC_FAILED'))
 
 
-def _release_gpu_cache() -> None:
-    """Return this process's cached CuPy device and pinned blocks to the driver, so other processes can use them."""
-    cp = nornir_imageregistration.cp
-    pool = getattr(cp, 'get_default_memory_pool', None)
-    if pool is None:
-        return
-    pool().free_all_blocks()
-    pinned_pool = getattr(cp, 'get_default_pinned_memory_pool', None)
-    if pinned_pool is not None:
-        pinned_pool().free_all_blocks()
-
-
 def _assemble_serial_gpu_enabled() -> bool:
     """Return True when CuPy should use serial TilesToImage instead of threaded."""
     return env_is_truthy('NORNIR_ASSEMBLE_SERIAL_GPU')
@@ -508,7 +496,7 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
                             for strip_tiles in tiles_of_strip[consumed_strips:]:
                                 for strip_tile in strip_tiles:
                                     strip_tile.ReleaseLoadedImage()
-                            _release_gpu_cache()
+                            nornir_imageregistration.ReleaseCupyMemoryPools()
                             logger.warning(
                                 "GPU out of memory assembling strip at column %d; released cached GPU memory and "
                                 "stopped prefetching, retry %d of %d in %.0f s",

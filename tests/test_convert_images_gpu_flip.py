@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -124,6 +125,16 @@ class TestConvertImagesInDictGpuFlip(setup_imagetest.ImageTestBase):
         self.assertLess(
             after_second, tile_bytes * tile_count,
             f"VRAM used {after_second} looks like all {tile_count} tiles still resident")
+
+    def test_convert_returns_cached_blocks_to_the_driver(self) -> None:
+        """Each convert ends by returning the CuPy pools' cached blocks, so a shared GPU gets them back."""
+        release = mock.Mock(wraps=nornir_imageregistration.ReleaseCupyMemoryPools)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(nornir_imageregistration, 'ReleaseCupyMemoryPools', release):
+            nornir_imageregistration.ConvertImagesInDictGpu(
+                self._write_gradient_tiles(tmp), InputBpp=8, OutputBpp=8,
+                MinMax=(10.0, 245.0), Gamma=1.0, batch_bytes=4 * 1024 * 1024)
+        release.assert_called_once_with()
 
 
 if __name__ == '__main__':

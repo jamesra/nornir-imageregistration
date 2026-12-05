@@ -923,16 +923,6 @@ def _clear_gpu_convert_load_chunk(load_tasks: Sequence, start: int, end: int) ->
             task.returned_value = None
 
 
-def _free_cupy_convert_pools() -> None:
-    """Return CuPy device and pinned blocks to the driver after a convert call."""
-    if not nornir_imageregistration.HasCupy():
-        return
-    cp.get_default_memory_pool().free_all_blocks()
-    pinned_pool = getattr(cp, 'get_default_pinned_memory_pool', None)
-    if pinned_pool is not None:
-        pinned_pool().free_all_blocks()
-
-
 def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
                             Flip: bool = False,
                             Flop: bool = False,
@@ -1296,7 +1286,7 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
         # does not ratchet across section converts via CuPy's retained blocks.
         pinned_buf = None
         pinned = None
-        _free_cupy_convert_pools()
+        nornir_imageregistration.ReleaseCupyMemoryPools()
 
     return n_tiles > 0
 

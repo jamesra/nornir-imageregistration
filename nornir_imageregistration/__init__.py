@@ -51,6 +51,22 @@ else:
     import nornir_imageregistration.cupy_thunk as cp
     import nornir_imageregistration.cupyx_thunk as cupyx_thunk
 
+
+def ReleaseCupyMemoryPools() -> None:
+    """Return this process's cached CuPy device and pinned blocks to the driver, so other processes can use them.
+
+    Each CuPy pool keeps its peak for the life of the process, and the GPU is shared by several pipelines.
+    Frees the device pool, then the pinned host pool. A no-op on the NumPy thunk, which has no pools.
+    """
+    pool = getattr(cp, 'get_default_memory_pool', None)
+    if pool is None:
+        return
+    pool().free_all_blocks()
+    pinned_pool = getattr(cp, 'get_default_pinned_memory_pool', None)
+    if pinned_pool is not None:
+        pinned_pool().free_all_blocks()
+
+
 # Disable decompression bomb protection since we are dealing with huge images on purpose
 Image.MAX_IMAGE_PIXELS = None
 
@@ -449,6 +465,6 @@ import nornir_imageregistration.image_filter_cache as image_filter_cache
 np.seterr(divide='raise', over='raise', under='warn', invalid='raise')
 
 # Public API is defined by the imports in this file; __all__ is a subset for tooling.
-__all__ = ['HasCupy', 'HasCuVS', 'image_stats', 'core', 'files', 'views', 'transforms', 'spatial', 'ITransform',
+__all__ = ['HasCupy', 'HasCuVS', 'ReleaseCupyMemoryPools', 'image_stats', 'core', 'files', 'views', 'transforms', 'spatial', 'ITransform',
            'ITransformChangeEvents',
            'ITransformTranslation', 'IDiscreteTransform', 'ITransformScaling', 'IControlPoints']

@@ -13,12 +13,10 @@ from collections.abc import Callable
 from unittest import mock
 
 import nornir_imageregistration
-from nornir_imageregistration import cupy_thunk, mosaic_tileset
-from nornir_imageregistration.core import _core
+from nornir_imageregistration import cupy_thunk
 
 _RELEASES: dict[str, Callable[[], None]] = {
-    'mosaic_tileset._release_gpu_cache': mosaic_tileset._release_gpu_cache,
-    '_core._free_cupy_convert_pools': _core._free_cupy_convert_pools,
+    'ReleaseCupyMemoryPools': nornir_imageregistration.ReleaseCupyMemoryPools,
 }
 
 
@@ -46,7 +44,6 @@ class TestReleaseCupyMemoryPools(unittest.TestCase):
     def _use_cp(self, cp: types.ModuleType | types.SimpleNamespace, has_cupy: bool) -> None:
         """Make *cp* the CuPy module every release reads, with ``HasCupy()`` agreeing with it."""
         for patch in (mock.patch.object(nornir_imageregistration, 'cp', cp),
-                      mock.patch.object(_core, 'cp', cp),
                       mock.patch.object(nornir_imageregistration, 'HasCupy', return_value=has_cupy)):
             patch.start()
             self.addCleanup(patch.stop)
