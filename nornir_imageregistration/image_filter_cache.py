@@ -2,7 +2,6 @@
 Implements a class that caches filter windows for use in image processing.  Examples are hamming and distance filters.
 
 """
-import contextlib
 import shutil
 import multiprocessing
 import threading
@@ -188,15 +187,8 @@ def _save_atomically(path: str, array: NDArray) -> None:
     partly written file. ``os.replace`` is atomic on POSIX and NTFS. The temporary file is
     removed if the write or the rename fails.
     """
-    temporary = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
-        with open(temporary, 'wb') as handle:
-            np.save(handle, array)
-        os.replace(temporary, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            os.remove(temporary)
-        raise
+    with nornir_shared.files.replace_when_written(path) as temporary, open(temporary, 'wb') as handle:
+        np.save(handle, array)
 
 
 def CreateWindowFilterCache(window_type: str, dtype: DTypeLike | None = None) -> WindowFilterCache:

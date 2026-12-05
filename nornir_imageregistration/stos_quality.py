@@ -16,7 +16,7 @@ from nornir_imageregistration.assemble import ParameterToStosTransform, SourceIm
 from nornir_imageregistration.files.stosfile import StosFile
 from nornir_imageregistration.grid_subdivision import CenteredGridDivision
 from nornir_imageregistration.refine_shared.cell_roles import Role, masked_zncc
-from nornir_shared.files import file_mtime_ns, mtimes_equivalent
+from nornir_shared.files import file_mtime_ns, mtimes_equivalent, replace_when_written
 from nornir_shared.histogram import Histogram
 
 QUALITY_CACHE_FILENAME: str = 'stos_quality.json'
@@ -150,10 +150,8 @@ def save_quality_cache(group_folder: str, cache: QualityCache) -> str:
         'version': int(cache.version),
         'entries': cache.entries,
     }
-    tmp_path = path + '.tmp'
-    with open(tmp_path, 'w', encoding='utf-8') as handle:
+    with replace_when_written(path) as tmp_path, open(tmp_path, 'w', encoding='utf-8') as handle:
         json.dump(payload, handle, indent=2, sort_keys=True)
-    os.replace(tmp_path, path)
     return path
 
 
