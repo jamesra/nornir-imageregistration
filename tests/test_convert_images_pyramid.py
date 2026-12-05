@@ -201,6 +201,17 @@ class TestConvertImagesInDictGpuContrast(_TileDir):
         np.testing.assert_array_equal(_load(out[srcs[-1]]),
                                       self.reference_pyramid(srcs[-1], 8, MINMAX, GAMMA, flip=True, flop=True)[0])
 
+    def test_gpu_convert_flip_without_flop_keeps_the_axes_apart(self) -> None:
+        """Flip=True, Flop=False flips only axis 0, in the batch and the mixed-shape fallback alike."""
+        srcs = self.write_tiles() + self.write_tiles(count=1, shape=(32, 40), prefix='odd')
+        out = self.outputs(srcs, 'out')
+        self.assertTrue(_core.ConvertImagesInDictGpu(out, Flip=True, Flop=False, InputBpp=16, OutputBpp=8,
+                                                     MinMax=MINMAX, Gamma=GAMMA, batch_bytes=1))
+        for src in srcs[:-1]:
+            self._assert_close(_load(out[src]), self.reference_pyramid(src, 8, MINMAX, GAMMA, flip=True)[0])
+        np.testing.assert_array_equal(_load(out[srcs[-1]]),
+                                      self.reference_pyramid(srcs[-1], 8, MINMAX, GAMMA, flip=True)[0])
+
     def test_gpu_convert_defaults(self) -> None:
         """ConvertImagesInDictGpu: MinMax=None, OutputBpp=None, Gamma=None are full range, InputBpp, 1.0."""
         srcs = self.write_tiles()
