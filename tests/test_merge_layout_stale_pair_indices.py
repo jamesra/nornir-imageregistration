@@ -175,8 +175,10 @@ def test_all_nodes_still_end_up_in_one_layout():
 def test_relative_geometry_is_unchanged_by_the_skip():
     """Skipping the self-merge must only remove a global translation.
 
-    These are the relative offsets measured with the self-merge still happening,
-    which confirms the spurious translation was uniform.
+    B joins A by the mean of its three offsets to A, C by the mean of its two, and the
+    B<->C pair, whose layouts are by then one, moves nothing. (Until the merge took the
+    sign of each offset from the side the absorbed layout holds, these were the mirror
+    images 985.67, -3.33 and 0, 989: each block was pushed its stage error further out.)
     """
     layouts, offsets = _three_pairwise_connected()
 
@@ -185,10 +187,10 @@ def test_relative_geometry_is_unchanged_by_the_skip():
     origin = np.asarray(merged.GetPosition(0), dtype=np.float64)
     np.testing.assert_allclose(
         np.asarray(merged.GetPosition(2), dtype=np.float64) - origin,
-        [985.6666666666666, -3.3333333333333335])
+        [500.0 + np.mean([-490.0, -488.0, -479.0]), np.mean([0.0, 0.0, 10.0])])
     np.testing.assert_allclose(
         np.asarray(merged.GetPosition(4), dtype=np.float64) - origin,
-        [0.0, 989.0])
+        [0.0, 500.0 + np.mean([-490.0, -488.0])])
 
 
 def test_two_layouts_are_unaffected():

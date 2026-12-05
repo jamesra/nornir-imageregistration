@@ -158,8 +158,9 @@ def test_merge_offset_is_the_mean_of_its_measurements():
     merged, captured = _capture_merge_offsets([A, B], offsets)
 
     assert len(captured) == 1
-    # Reproduce the two measurements the loop makes, in the pre-merge frame.
-    expected = np.mean([
+    # Reproduce the two measurements the loop makes, in the pre-merge frame: the shift B
+    # needs so each offset holds (B holds the offsets' second tiles, so the error's negative).
+    expected = -np.mean([
         (np.asarray([500.0, 0.0]) - np.asarray([0.0, 0.0])) - np.asarray([10.0, 0.0]),
         (np.asarray([510.0, 10.0]) - np.asarray([10.0, 10.0])) - np.asarray([20.0, 0.0]),
     ], axis=0)
@@ -174,4 +175,6 @@ def test_single_offset_pair_merges_exactly():
     merged, captured = _capture_merge_offsets([A, B], offsets)
 
     assert sorted(merged.nodes) == [0, 1, 2, 3]
-    np.testing.assert_allclose(captured[0], np.array([490.0, 0.0]))
+    # B moves 490 back so tile 2 sits 10 from tile 0 (it was +490, which left tile 2 at 990).
+    np.testing.assert_allclose(captured[0], np.array([-490.0, 0.0]))
+    np.testing.assert_allclose(merged.GetPosition(2) - merged.GetPosition(0), [10.0, 0.0])

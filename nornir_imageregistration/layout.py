@@ -1643,7 +1643,15 @@ def MergeDisconnectedLayoutsWithOffsets(layout_list, tile_offset_dict=None):
             # A_To_B = A_To_Layout + tile_offset + B_To_Layout
 
             # A_To_B_offset_measures[iRow, :] = A_To_B
-            A_To_B_offset_measures[measured_count, :] = (B_Pos - A_Pos) - tile_offset
+            # Each row is the translation BLayout (the absorbed layout) needs. The key's tiles
+            # are A and B of the offset, not of the layout pair, which is ordered by list index:
+            # error = (B_Pos - A_Pos) - tile_offset is cured by moving the key's A tile by +error
+            # or its B tile by -error. Translating BLayout by +error whatever side it held
+            # doubled the error instead whenever BLayout held the key's B tile, so translate
+            # pushed a block by its stage error again on every pass (RC3-v2 1506: 800 -> 617
+            # failed pairs once fixed).
+            error = (B_Pos - A_Pos) - tile_offset
+            A_To_B_offset_measures[measured_count, :] = error if tile_layouts[0] is BLayout else -error
             measured_count += 1
 
             # MergeLayoutsWithNodeOffset(ALayout, BLayout, offset_key[0], offset_key[1], tile_offset.offset, Weight=0)
