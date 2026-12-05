@@ -224,6 +224,58 @@ class TestTilesWithNoUsableOverlap(unittest.TestCase):
             self.assertTrue(0.5 < gains[tile] < 2.0, f"tile {tile}: {gains[tile]:.4g}")
 
 
+def _measurements_from_fixture(path: str):
+    z = np.load(path)
+    measurements = [tile_gains.OverlapMeasurement(
+        int(a), int(b), tile_gains.LEFT_RIGHT if lr else tile_gains.TOP_BOTTOM, float(si), float(sj), int(p))
+        for a, b, lr, si, sj, p in zip(z['tile_i'], z['tile_j'], z['left_right'], z['stat_i'], z['stat_j'], z['pixels'])]
+    ids = [int(t) for t in z['ids']]
+    centres = {t: (float(y), float(x)) for t, y, x in zip(ids, z['centre_y'], z['centre_x'])}
+    return measurements, ids, centres
+
+
+class TestShadingDrift(unittest.TestCase):
+    """The illumination pattern drifts during the capture (RC2 224): one shading constant per direction misreads it."""
+
+    FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'rc2_224_overlaps.npz')
+    ROWS, COLS = 24, 12  # 288 tiles, column-major capture: about three shading windows
+
+    def drifting_section(self, last_tilt: float, drift_cols: int = 4):
+        """Even gains; every tile is tilted top to bottom by -8%, and the tilt moves to ``last_tilt`` over the last
+        ``drift_cols`` columns (an edge block captured last)."""
+        placements, tiles = make_section(self.ROWS, self.COLS, lambda t, r, c: 1.0, seed=3)
+        tilt = (np.mgrid[0:TILE, 0:TILE][0] - TILE / 2) / (TILE / 2)
+        for t in tiles:
+            k = min(1.0, max(0, t // self.ROWS - (self.COLS - drift_cols - 1)) / drift_cols)
+            tiles[t] = tiles[t] * (1.0 + (-0.08 + (last_tilt + 0.08) * k) * tilt)
+        return placements, tiles
+
+    def test_drifting_shading_is_not_read_as_a_gain_ramp(self):
+        """With one constant the last columns came out 0.45-2.25; the windowed shading keeps them even."""
+        placements, tiles = self.drifting_section(0.04)
+        result = tile_gains.compute_tile_gains(placements, tiles.__getitem__, 1, low=0.5, high=1e9)
+        self.assertTrue(result.shading_by_window, "the drift was not detected")
+        gains = np.array(list(result.gains.values()))
+        self.assertTrue(0.9 < gains.min() and gains.max() < 1.1, f"{gains.min():.3f}..{gains.max():.3f}")
+
+    def test_constant_shading_keeps_the_constant_solve(self):
+        """A constant tilt is the ordinary case: one constant per direction, no windows, gains exactly even."""
+        placements, tiles = self.drifting_section(-0.08)
+        result = tile_gains.compute_tile_gains(placements, tiles.__getitem__, 1, low=0.5, high=1e9)
+        self.assertEqual(result.shading_by_window, {})
+        gains = np.array(list(result.gains.values()))
+        self.assertLess(float(np.max(np.abs(np.log(gains)))), 0.01)
+
+    def test_rc2_224_block_is_even(self):
+        """RC2 224 (overlaps measured on the imported tiles): the last 300 tiles came out 0.31-2.5 over raw tiles whose
+        brightness matches the rest of the section."""
+        measurements, ids, centres = _measurements_from_fixture(self.FIXTURE)
+        result = tile_gains.solve_tile_gains(measurements, ids, capture_order=ids, positions=centres)
+        self.assertTrue(result.shading_by_window, "the drift was not detected")
+        gains = np.array(list(result.gains.values()))
+        self.assertTrue(0.75 < gains.min() and gains.max() < 1.25, f"{gains.min():.3f}..{gains.max():.3f}")
+
+
 class TestStampGainPng(unittest.TestCase):
 
     def test_gain_goes_into_the_chunk_and_pixels_are_untouched(self):

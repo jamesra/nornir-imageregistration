@@ -100,6 +100,8 @@ class TileGainResult:
     measurements: list[OverlapMeasurement] = dataclasses.field(default_factory=list)
     #: Tiles without consensus overlaps whose gain was taken from their own overlaps (see ``DIM_FALLBACK_MAX_GAIN``).
     estimated_tiles: list[int] = dataclasses.field(default_factory=list)
+    #: Shading constants per capture window, per direction, when the solve modelled a shading drift; empty otherwise.
+    shading_by_window: dict[str, list[float]] = dataclasses.field(default_factory=dict)
 
     def checksum(self) -> str:
         """Stable digest of the gain set (rounded to 1e-5), for provenance and staleness checks."""
@@ -347,6 +349,28 @@ _LEVERAGE_LOG_RATIO = 2.0
 #: Largest median disagreement (log units) among a detached set's own overlaps for its level to be taken from them.
 _BLOCK_SPREAD = 0.5
 
+#: Capture-order tiles per shading window when the solve models a shading drift (see :func:`solve_tile_gains`).
+SHADING_WINDOW_TILES = 100
+
+#: A solve is taken to be running away on a shading drift when it has not converged and the overlaps it uses fell by
+#: at least this fraction of all overlaps from their most after the first reweighting to the last iteration.
+SHADING_DRIFT_LOSS = 0.01
+
+
+def _shading_drift(history: Sequence[int], converged: bool, n_overlaps: int) -> bool:
+    """
+    Whether a constant-shading solve ran away on a shading drift: still not converged, steadily losing overlaps.
+
+    The beam's illumination pattern can drift during a capture (RC2 224: the top-bottom edge shading moves from -0.08 to
+    +0.01 over the last 500 tiles). With one shading constant per direction the drifted overlaps read as gain
+    differences that compound along rows or columns; the reweighting then rejects the overlaps that resist the ramp,
+    the ramp grows, and more overlaps are rejected, iteration after iteration. Clean sections converge, and sections
+    with real exposure changes (RC2 22, 75) lose overlaps at the first reweighting and then settle or recover.
+    """
+    if converged or len(history) < 3:
+        return False
+    return max(history[1:]) - history[-1] >= SHADING_DRIFT_LOSS * n_overlaps
+
 
 def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Iterable[int],
                      capture_order: Sequence[int] | None = None, temporal_weight: float = 0.01,
@@ -377,6 +401,21 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
     ``min_scale``) are dropped and the solve repeated; a tile that loses half or more of its overlaps (at least two)
     loses all of them and takes its gain from the capture-time ties. The median gain of the tiles with usable overlaps
     is anchored at 1.
+
+    **Shading drift.** The illumination pattern can drift during a capture (RC2 224: top-bottom edge shading -0.08 for
+    the first 900 tiles, rising to +0.01 over the last 500), so one constant per direction misreads the late overlaps
+    as gain steps that compound down the columns (224: a 0.31-2.5 patchwork over raw tiles of even brightness), and the
+    reweighting runs away on it (see :func:`_shading_drift`). Only when the constant solve runs away that way (with
+    ``positions`` and a capture order of at least two windows) is the section solved again with one shading constant
+    per direction per capture window of about ``SHADING_WINDOW_TILES`` tiles, and that solve is kept when it reconciles
+    at least as many overlaps; otherwise the result is exactly the constant solve's. The windowed constants are estimated from the overlap ratios themselves, which compare the same
+    tissue on both sides (a flat-field estimate inside the tiles is biased by tissue gradients). Identifiability: a
+    window's constant is degenerate with a gain ramp along its direction over the tiles captured in that window, just
+    as the section constant is with a ramp across the section, and it is pinned the same way: the gains get no linear
+    trend along x (left-right) or y (top-bottom) within each window's tiles, on top of the section-wide convention.
+    Steps between windows (a resumed pass) and tile-to-tile differences are still corrected; a smooth drift of the
+    beam's level inside one window (about three columns on RC2) is left as captured, like the section's large-scale
+    level. The windowed constants are in ``TileGainResult.shading_by_window``.
     """
     ids = sorted(set(tile_ids))
     index = {t: k for k, t in enumerate(ids)}
@@ -386,17 +425,15 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
     d = np.array([m.log_ratio for m in meas], dtype=np.float64)
     i_idx = np.array([index[m.tile_i] for m in meas], dtype=np.int64)
     j_idx = np.array([index[m.tile_j] for m in meas], dtype=np.int64)
-    c_idx = np.array([n + directions.index(m.direction) for m in meas], dtype=np.int64)
-    weight = np.ones(len(meas))
-    unknowns = n + len(directions)
+    dir_idx = np.array([directions.index(m.direction) for m in meas], dtype=np.int64)
 
     temporal = np.zeros((0, 2), dtype=np.int64)
+    ordered: list[int] = []
     if capture_order is not None:
         ordered = [index[t] for t in capture_order if t in index]
         temporal = np.array(list(itertools.pairwise(ordered)), dtype=np.int64).reshape(-1, 2)
-    temporal_w = np.ones(len(temporal))
 
-    # Convention rows for the shading/ramp mode (weight 100: exact in practice).
+    trend_terms: list[NDArray] = []
     if positions is not None:
         centre = np.array([positions[t] for t in ids], dtype=np.float64)
         centre -= centre.mean(axis=0)
@@ -405,77 +442,125 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
         trend_terms = [u, v]
         if trend_degree >= 2:
             trend_terms += [u * u - np.mean(u * u), v * v - np.mean(v * v), u * v]
-        mode_rows = [np.concatenate([term, [0.0, 0.0]]) for term in trend_terms]
-        mode_rhs = [0.0] * len(mode_rows)
-    else:
-        flat_field = estimate_shading(meas)
-        mode_rows = [np.eye(unknowns)[n + k] for k in range(len(directions))]
-        mode_rhs = [flat_field[direction] for direction in directions]
 
-    x = np.zeros(unknowns)
-    for _ in range(max(1, iterations)):
-        active = np.flatnonzero(weight > 0)
-        n_pair, n_temp = len(active), len(temporal)
-        tw = temporal_weight * temporal_w
-        rows = [np.repeat(np.arange(n_pair), 3), np.repeat(np.arange(n_temp) + n_pair, 2)]
-        cols = [np.stack([j_idx[active], i_idx[active], c_idx[active]], axis=1).ravel(), temporal[:, ::-1].ravel()]
-        # A large log-ratio (a dim tile against a bright one) is weighed down: the dim tile's strips then vary far
-        # more from side to side than a single gain explains, and a few such overlaps must not drag its bright
-        # neighbours away from their own agreeing overlaps (RC1 120: neighbours of a dying beam came out at 2.4).
-        leverage = 1.0 / np.sqrt(1.0 + (d[active] / _LEVERAGE_LOG_RATIO) ** 2)
-        vals = [np.tile([1.0, -1.0, 1.0], n_pair) * np.repeat(leverage, 3), np.stack([tw, -tw], axis=1).ravel()]
-        rhs = [d[active] * leverage, np.zeros(n_temp)]
-        r = n_pair + n_temp
-        # Gauge (sum of log gains 0; the median anchor is applied afterwards) and the mode convention, both over the
-        # tiles that have overlaps only: a row that includes a tile without overlaps is met by moving that tile
-        # instead (RC2 1226: such a tile came out at gain 4e-16). A tiny ridge keeps untouched tiles at 0.
-        # Solved directly: n is a few thousand at most.
-        covered = np.zeros(unknowns)
-        covered[np.unique(np.concatenate([i_idx[active], j_idx[active]]))] = 1.0
-        gauge = covered.copy()
-        covered[n:] = 1.0
-        dense_rows = [gauge] + [10.0 * row * covered for row in mode_rows]
-        dense_rhs = [0.0] + [10.0 * v for v in mode_rhs]
-        for row, value in zip(dense_rows, dense_rhs):
-            nz = np.flatnonzero(row)
-            rows.append(np.full(len(nz), r))
-            cols.append(nz)
-            vals.append(row[nz])
-            rhs.append(np.array([value]))
-            r += 1
-        rows.append(r + np.arange(n))
-        cols.append(np.arange(n))
-        vals.append(np.full(n, 1e-4))
-        rhs.append(np.zeros(n))
-        r += n
-        A = scipy.sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
-                                    shape=(r, unknowns))
-        x = scipy.sparse.linalg.spsolve((A.T @ A).tocsc(), A.T @ np.concatenate(rhs))
+    def irls(n_windows: int, tile_window: NDArray | None, pair_window: NDArray | None):
+        """The robust solve with ``n_windows`` shading constants per direction (1: one per section).
+        Returns x, final weights, shading-column index per pair, used overlaps per iteration and whether it converged."""
+        c_idx = n + dir_idx * n_windows + (pair_window if pair_window is not None else 0)
+        unknowns = n + len(directions) * n_windows
+        weight = np.ones(len(meas))
+        temporal_w = np.ones(len(temporal))
+        # Convention rows for the shading/ramp mode (weight 100: exact in practice).
+        if positions is not None:
+            mode_rows = [np.concatenate([term, np.zeros(len(directions) * n_windows)]) for term in trend_terms]
+            if n_windows > 1:
+                # Each window's shading constant is degenerate with a gain ramp along its direction over the tiles
+                # captured in that window: pin it the same way, no linear gain trend along x (left-right) or y
+                # (top-bottom) within the window's tiles.
+                for axis in (u, v):
+                    for k in range(n_windows):
+                        members = np.flatnonzero(tile_window == k)
+                        if len(members) < 3:
+                            continue
+                        row = np.zeros(unknowns)
+                        row[members] = axis[members] - axis[members].mean()
+                        mode_rows.append(row)
+            mode_rhs = [0.0] * len(mode_rows)
+        else:
+            flat_field = estimate_shading(meas)
+            mode_rows = [np.eye(unknowns)[n + k] for k in range(len(directions))]
+            mode_rhs = [flat_field[direction] for direction in directions]
 
-        residual = d - (x[j_idx] - x[i_idx] + x[c_idx]) if len(meas) else np.zeros(0)
-        if not len(active):
-            break
-        scale = max(min_scale, 1.4826 * float(np.median(np.abs(residual[active]))))
-        new_weight = (np.abs(residual) <= reject_sigmas * scale).astype(np.float64)
-        # A tile with half or more of its overlaps rejected (at least two) is itself suspect (misplaced, foreign
-        # tissue): drop all its overlaps, or the ones that slipped under the threshold keep bending its neighbours.
-        # A rejected overlap is blamed on the tile with fewer agreeing overlaps: a tile whose other neighbours agree
-        # is not suspect because a dim or misplaced neighbour disagrees (RC1 120: bright tiles beside a dying beam lost
-        # all their good overlaps and were left at a gain of 2.4).
-        both = np.concatenate([i_idx, j_idx])
-        rejected = np.bincount(both, weights=np.tile(1.0 - new_weight, 2), minlength=n)
-        total = np.bincount(both, minlength=n)
-        agreeing = total - rejected
-        pair_rejected = 1.0 - new_weight
-        blamed = (np.bincount(i_idx, weights=pair_rejected * (agreeing[i_idx] <= agreeing[j_idx]), minlength=n) +
-                  np.bincount(j_idx, weights=pair_rejected * (agreeing[j_idx] <= agreeing[i_idx]), minlength=n))
-        suspect = (blamed >= 2) & (blamed >= total / 2)
-        new_weight[suspect[i_idx] | suspect[j_idx]] = 0.0
-        steps = x[temporal[:, 1]] - x[temporal[:, 0]]
-        new_temporal_w = 1.0 / np.sqrt(1.0 + (steps / temporal_scale) ** 2)
-        if np.array_equal(new_weight, weight) and np.allclose(new_temporal_w, temporal_w, atol=1e-3):
-            break
-        weight, temporal_w = new_weight, new_temporal_w
+        history: list[int] = []
+        converged = False
+        x = np.zeros(unknowns)
+        for _ in range(max(1, iterations)):
+            active = np.flatnonzero(weight > 0)
+            n_pair, n_temp = len(active), len(temporal)
+            tw = temporal_weight * temporal_w
+            rows = [np.repeat(np.arange(n_pair), 3), np.repeat(np.arange(n_temp) + n_pair, 2)]
+            cols = [np.stack([j_idx[active], i_idx[active], c_idx[active]], axis=1).ravel(), temporal[:, ::-1].ravel()]
+            # A large log-ratio (a dim tile against a bright one) is weighed down: the dim tile's strips then vary far
+            # more from side to side than a single gain explains, and a few such overlaps must not drag its bright
+            # neighbours away from their own agreeing overlaps (RC1 120: neighbours of a dying beam came out at 2.4).
+            leverage = 1.0 / np.sqrt(1.0 + (d[active] / _LEVERAGE_LOG_RATIO) ** 2)
+            vals = [np.tile([1.0, -1.0, 1.0], n_pair) * np.repeat(leverage, 3), np.stack([tw, -tw], axis=1).ravel()]
+            rhs = [d[active] * leverage, np.zeros(n_temp)]
+            r = n_pair + n_temp
+            # Gauge (sum of log gains 0; the median anchor is applied afterwards) and the mode convention, both over the
+            # tiles that have overlaps only: a row that includes a tile without overlaps is met by moving that tile
+            # instead (RC2 1226: such a tile came out at gain 4e-16). A tiny ridge keeps untouched tiles at 0.
+            # Solved directly: n is a few thousand at most.
+            covered = np.zeros(unknowns)
+            covered[np.unique(np.concatenate([i_idx[active], j_idx[active]]))] = 1.0
+            gauge = covered.copy()
+            covered[n:] = 1.0
+            dense_rows = [gauge] + [10.0 * row * covered for row in mode_rows]
+            dense_rhs = [0.0] + [10.0 * v for v in mode_rhs]
+            for row, value in zip(dense_rows, dense_rhs):
+                nz = np.flatnonzero(row)
+                rows.append(np.full(len(nz), r))
+                cols.append(nz)
+                vals.append(row[nz])
+                rhs.append(np.array([value]))
+                r += 1
+            # The ridge also keeps a window's shading constant at 0 when no active overlap of that direction lies in it.
+            ridged = n if n_windows == 1 else unknowns
+            rows.append(r + np.arange(ridged))
+            cols.append(np.arange(ridged))
+            vals.append(np.full(ridged, 1e-4))
+            rhs.append(np.zeros(ridged))
+            r += ridged
+            A = scipy.sparse.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                                        shape=(r, unknowns))
+            x = scipy.sparse.linalg.spsolve((A.T @ A).tocsc(), A.T @ np.concatenate(rhs))
+
+            residual = d - (x[j_idx] - x[i_idx] + x[c_idx]) if len(meas) else np.zeros(0)
+            if not len(active):
+                break
+            scale = max(min_scale, 1.4826 * float(np.median(np.abs(residual[active]))))
+            new_weight = (np.abs(residual) <= reject_sigmas * scale).astype(np.float64)
+            # A tile with half or more of its overlaps rejected (at least two) is itself suspect (misplaced, foreign
+            # tissue): drop all its overlaps, or the ones that slipped under the threshold keep bending its neighbours.
+            # A rejected overlap is blamed on the tile with fewer agreeing overlaps: a tile whose other neighbours agree
+            # is not suspect because a dim or misplaced neighbour disagrees (RC1 120: bright tiles beside a dying beam
+            # lost all their good overlaps and were left at a gain of 2.4).
+            both = np.concatenate([i_idx, j_idx])
+            rejected = np.bincount(both, weights=np.tile(1.0 - new_weight, 2), minlength=n)
+            total = np.bincount(both, minlength=n)
+            agreeing = total - rejected
+            pair_rejected = 1.0 - new_weight
+            blamed = (np.bincount(i_idx, weights=pair_rejected * (agreeing[i_idx] <= agreeing[j_idx]), minlength=n) +
+                      np.bincount(j_idx, weights=pair_rejected * (agreeing[j_idx] <= agreeing[i_idx]), minlength=n))
+            suspect = (blamed >= 2) & (blamed >= total / 2)
+            new_weight[suspect[i_idx] | suspect[j_idx]] = 0.0
+            history.append(int((new_weight > 0).sum()))
+            steps = x[temporal[:, 1]] - x[temporal[:, 0]]
+            new_temporal_w = 1.0 / np.sqrt(1.0 + (steps / temporal_scale) ** 2)
+            if np.array_equal(new_weight, weight) and np.allclose(new_temporal_w, temporal_w, atol=1e-3):
+                converged = True
+                break
+            weight, temporal_w = new_weight, new_temporal_w
+        return x, weight, c_idx, history, converged
+
+    n_windows = 1
+    x, weight, c_idx, history, converged = irls(1, None, None)
+    if positions is not None and len(ordered) >= 2 * SHADING_WINDOW_TILES and \
+            _shading_drift(history, converged, len(meas)):
+        n_windows = max(2, int(round(len(ordered) / SHADING_WINDOW_TILES)))
+        capture_pos = np.full(n, np.nan)
+        capture_pos[ordered] = np.arange(len(ordered))
+        tile_window = np.full(n, -1, dtype=np.int64)
+        tile_window[ordered] = np.minimum(np.arange(len(ordered)) * n_windows // len(ordered), n_windows - 1)
+        pair_time = np.nanmean(np.stack([capture_pos[i_idx], capture_pos[j_idx]]), axis=0) if len(meas) else np.zeros(0)
+        pair_time = np.nan_to_num(pair_time, nan=0.0)
+        pair_window = np.minimum((pair_time * n_windows / len(ordered)).astype(np.int64), n_windows - 1)
+        windowed = irls(n_windows, tile_window, pair_window)
+        # The drifting-shading model is kept only when it reconciles at least as many overlaps as the constant one.
+        if (windowed[1] > 0).sum() >= (weight > 0).sum():
+            x, weight, c_idx, history, converged = windowed
+        else:
+            n_windows = 1
 
     used = weight > 0
     with_pairs = set(i_idx[used].tolist()) | set(j_idx[used].tolist())
@@ -489,16 +574,19 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
         anchor = float(np.median(x[:n][anchor_set]))
     log_gain = x[:n] - anchor
     residual = d - (x[j_idx] - x[i_idx] + x[c_idx]) if len(meas) else np.zeros(0)
+    shading_windows = {direction: [float(s) for s in x[n + k * n_windows:n + (k + 1) * n_windows]]
+                       for k, direction in enumerate(directions)}
     return TileGainResult(
         gains={t: float(np.exp(log_gain[index[t]])) for t in ids},
-        shading={direction: float(x[n + k]) for k, direction in enumerate(directions)},
+        shading={direction: float(np.median(s)) for direction, s in shading_windows.items()},
         pairs_used=int(used.sum()),
         pairs_rejected=int((~used).sum()),
         pairs_skipped=int(skipped),
         residual_mad=float(np.median(np.abs(residual[used]))) if used.any() else float('nan'),
         tiles_without_pairs=[t for t in ids if index[t] not in with_pairs],
         measurements=list(meas),
-        estimated_tiles=estimated)
+        estimated_tiles=estimated,
+        shading_by_window=shading_windows if n_windows > 1 else {})
 
 
 def compute_tile_gains(placements: Mapping[int, TilePlacement], read_tile: Callable[[int], NDArray], downsample: float,
