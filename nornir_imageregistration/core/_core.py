@@ -238,7 +238,7 @@ def ImageParamToImageArray(imageparam: ImageLike, dtype=None) -> NDArray:
     image = None
     xp = nornir_imageregistration.GetComputationModule()
 
-    if isinstance(imageparam, np.ndarray) or isinstance(imageparam, cp.ndarray):
+    if isinstance(imageparam, (np.ndarray, cp.ndarray)):
         xp = cp.get_array_module(imageparam)  # type: ignore[arg-type]
         if dtype is None:
             image = imageparam
@@ -2296,9 +2296,7 @@ def GetImageSize(image_param: str | np.ndarray | Iterable) -> NDArray[np.integer
 
     if isinstance(image_param, str):
         return nornir_shared.images.GetImageSize(image_param)
-    elif isinstance(image_param, np.ndarray):
-        return np.asarray(image_param.shape, dtype=int)
-    elif isinstance(image_param, cp.ndarray):
+    elif isinstance(image_param, (np.ndarray, cp.ndarray)):
         return np.asarray(image_param.shape, dtype=int)
     elif isinstance(image_param, Iterable):
         return np.asarray([GetImageSize(i) for i in image_param], dtype=int)

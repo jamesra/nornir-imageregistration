@@ -240,9 +240,7 @@ def _GridLayoutDims(image_list: np.typing.NDArray | Iterable | None) -> tuple[in
     """
 
     def _num_images(param):
-        if isinstance(param, np.ndarray):
-            return 1
-        elif isinstance(param, cp.ndarray):
+        if isinstance(param, (np.ndarray, cp.ndarray)):
             return 1
         else:
             return len(param)
