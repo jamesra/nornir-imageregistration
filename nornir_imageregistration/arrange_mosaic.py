@@ -309,8 +309,6 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
 
         translated_final_layouts = nornir_imageregistration.layout.BuildLayoutWithHighestWeightsFirst(
             scaled_translated_layout)
-        # TODO: Pass the dictionary to this function that indicates tile offsets for pairs of tileset
-        # translated_final_layout = nornir_imageregistration.layout.MergeDisconnectedLayoutsWithOffsets(translated_final_layouts, stage_reported_overlaps)
 
         # Should we do a shorter pass on the first run?
         relax_iterations = config.max_relax_iterations
