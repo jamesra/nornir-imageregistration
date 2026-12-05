@@ -1067,7 +1067,7 @@ def __tile_offset_remote(A_Filename: str, B_Filename: str,
         return _unmeasured_record(OffsetAdjustment)
     rect_area = float(scaled_overlapping_source_rect_A.Width * scaled_overlapping_source_rect_A.Height)  # type: ignore[union-attr]
     min_overlap_fraction = min(1.0, min_overlap * rect_area / valid_pixels)
-    result = nornir_imageregistration.masked_correlation.masked_find_offset(
+    result = nornir_imageregistration.masked_correlation.masked_find_offset_at_maximum(
         side_a.image, side_a.valid, side_b.image, side_b.valid, min_overlap_fraction=min_overlap_fraction,
         bandpass_sigmas=nornir_imageregistration.masked_correlation.default_bandpass_sigmas(side_a.window_shape))
     if not np.isfinite(result.ncc) or result.record.weight <= 0:

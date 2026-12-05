@@ -350,6 +350,48 @@ def _offset_from_surface(ncc: NDArray, overlap: NDArray, fixed_shape: tuple[int,
     return MaskedOffsetResult(record, peak_ncc, peak_overlap)
 
 
+def masked_find_offset_at_maximum(fixed: NDArray, fixed_mask: NDArray[np.bool_] | None,
+                                  moving: NDArray, moving_mask: NDArray[np.bool_] | None,
+                                  *,
+                                  bandpass_sigmas: tuple[float, float] | None = None,
+                                  min_overlap_fraction: float = DEFAULT_MIN_OVERLAP_FRACTION,
+                                  ) -> MaskedOffsetResult:
+    """:func:`masked_find_offset` with the peak at the significance maximum, as the batched path finds it.
+
+    Same surfaces; the peak is the argmax refined by a 3 x 3 centroid (:func:`batched_find_peak`, as in
+    :func:`masked_find_offset_batched`), not the centre of mass of ``find_peak``'s thresholded component.
+    On the broad significance lobe of a narrow overlap strip that centre of mass sits off the maximum,
+    and the NCC read there falls off with the band-passed texture's few-pixel correlation length:
+    RC3-v2 1506 pair 107-108 read 0.225 at the centre of mass, 9 px from a maximum of 0.553, and was
+    dropped. Mosaic translate judges a pair by this NCC, so it uses this finder. Accepts NumPy or CuPy.
+    """
+    xp = cp.get_array_module(fixed)
+    if bandpass_sigmas is None:
+        bandpass_sigmas = default_bandpass_sigmas(fixed.shape)
+    f, f_valid = masked_bandpass(fixed, fixed_mask, *bandpass_sigmas)
+    g, g_valid = masked_bandpass(moving, moving_mask, *bandpass_sigmas)
+    ncc, overlap = masked_ncc_surface(f, f_valid, g, g_valid, min_overlap_fraction)
+    surface, eligible = surface_for_peak_finding(significance_surface(ncc, overlap, xp), xp)
+    if not bool(eligible.any()):
+        record = nornir_imageregistration.AlignmentRecord(peak=(0.0, 0.0), weight=0.0, peak_ratio=0.0)
+        return MaskedOffsetResult(record, float('nan'), 0)
+
+    peaks, weights, peak_ratios = batched_find_peak(surface[None], eligible[None], centroid_radius=1,
+                                                    peak_ratio_exclusion_radius=DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS)
+    origin = np.asarray(nornir_imageregistration.EnsureNumpyArray(peaks[0]), dtype=np.float64)
+    offset = origin + (np.asarray(moving.shape[-2:], dtype=np.float64)
+                       - np.asarray(fixed.shape[-2:], dtype=np.float64)) / 2.0
+
+    centre = np.asarray(surface.shape, dtype=np.int64) // 2
+    row, col = (int(v) for v in np.clip(np.rint(centre - origin), 0, np.asarray(surface.shape) - 1))
+    def host(value) -> float:
+        return float(value.get()) if hasattr(value, 'get') else float(value)
+
+    record = nornir_imageregistration.AlignmentRecord(
+        peak=offset, weight=host(weights[0]), peak_ratio=host(peak_ratios[0]))
+    return MaskedOffsetResult(record, host(ncc[row, col]), int(host(overlap[row, col])))
+
+
 
 class BatchedMaskedOffsets(NamedTuple):
     """Per-pair results of :func:`masked_find_offset_batched`, all on the input array module."""
