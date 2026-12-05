@@ -260,6 +260,76 @@ class TestSelectiveExactCandidate(unittest.TestCase):
         self.assertTrue(all(rec.roi_candidate == 'rigid' for rec in records))
 
 
+class TestRoiKindDrivesCandidateTransform(unittest.TestCase):
+    """The recorded ROI kind picks which transform is used to re-extract / is reported as the winner."""
+
+    CELL = 32
+
+    def _rigid(self, mesh):
+        pts = np.array([[128.0, 128.0]])
+        return ldc.ApproximateRigidTransformBySourcePoints(
+            input_transform=mesh, source_points=pts, cell_size=np.array((self.CELL, self.CELL)))[0]
+
+    def _zncc_transform_used(self, roi_kind, transform, rigid):
+        """Transform handed to BuildAlignmentROIs by the per-candidate ZNCC fallback for one record."""
+        rng = np.random.default_rng(21)
+        cell = self.CELL
+        img = rng.normal(size=(cell, cell)).astype(np.float32)
+        rec = SimpleNamespace(
+            ID=(0, 0), peak=np.array([0.0, 0.0]),
+            SourcePoint=np.array([128.0, 128.0]), TargetPoint=np.array([128.0, 128.0]),
+            roi_candidate=roi_kind)
+        settings = SimpleNamespace(
+            cell_size=(cell, cell), target_image=img, source_image=img,
+            target_image_stats=None, source_image_stats=None,
+            peak_ratio_exclusion_radius=3,
+            ring_scale_fraction_max=None, ring_angle_max_degrees=None, ring_allow_flip_change=None)
+        used: list = []
+
+        def fake_rois(**kwargs):
+            used.append(kwargs['transform'])
+            return img.copy(), img.copy(), None
+
+        with patch.object(ldc, '_stos_settings_images', return_value=(img, img)),              patch.object(ldc, 'ApproximateRigidTransformBySourcePoints', return_value=[rigid]),              patch.object(ldc, 'BuildAlignmentROIsBatched', side_effect=RuntimeError('force per-candidate path')),              patch.object(ldc, 'BuildAlignmentROIs', side_effect=fake_rois):
+            scores = ldc._compute_zncc_for_candidates([rec], {(0, 0)}, transform, settings)
+        self.assertEqual(list(scores), [(0, 0)], 'the per-candidate fallback must score the record')
+        self.assertEqual(len(used), 1)
+        return used[0]
+
+    def test_per_candidate_zncc_reextracts_through_the_recorded_candidate(self) -> None:
+        mesh = _sheared_mesh(256)
+        rigid = self._rigid(mesh)
+        self.assertIs(self._zncc_transform_used(ldc.ROI_EXACT, mesh, rigid), mesh)
+        self.assertIs(self._zncc_transform_used(ldc.ROI_RIGID, mesh, rigid), rigid)
+        # Unrecorded kind defaults to the rigid candidate.
+        self.assertIs(self._zncc_transform_used(None, mesh, rigid), rigid)
+        # A rigid input transform has no separate exact candidate: 'exact' falls back to the rigid fit.
+        self.assertIs(self._zncc_transform_used(ldc.ROI_EXACT, rigid, rigid), rigid)
+
+    def _serial_kind(self, rigid, mesh, rigid_result, exact_result):
+        """roi_candidate reported by the serial AttemptAlignPoint for given (peak_ratio, weight) results."""
+        img = np.random.default_rng(22).random((256, 256)).astype(np.float32)
+        results = iter([
+            SimpleNamespace(peak=np.array([0.0, 0.0]), peak_ratio=rigid_result[0], weight=rigid_result[1]),
+            SimpleNamespace(peak=np.array([0.0, 0.0]), peak_ratio=exact_result[0], weight=exact_result[1])])
+        roi = np.ones((self.CELL, self.CELL), np.float32)
+        valid = np.ones((self.CELL, self.CELL), bool)
+        mask = np.ones((256, 256), bool)
+        with patch.object(ldc, 'BuildMaskedAlignmentROIs', return_value=(roi, valid, roi, valid)),              patch.object(ldc, 'AlignMaskedROIs', side_effect=lambda *a, **k: next(results)):
+            result = ldc.AttemptAlignPoint(
+                mesh, img, img, None, None, np.array([128.0, 128.0]), np.array((self.CELL, self.CELL)),
+                rigid_transform=rigid, target_mask=mask, source_mask=mask)
+        return result.roi_candidate
+
+    def test_serial_winner_is_labelled_with_its_roi_kind(self) -> None:
+        mesh = _sheared_mesh(256)
+        rigid = self._rigid(mesh)
+        self.assertEqual(self._serial_kind(rigid, mesh, (1.0, 1.6), (1.0, 1.1)), ldc.ROI_RIGID)
+        self.assertEqual(self._serial_kind(rigid, mesh, (1.0, 1.1), (1.0, 1.6)), ldc.ROI_EXACT)
+        # Full tie keeps the first (rigid) candidate.
+        self.assertEqual(self._serial_kind(rigid, mesh, (1.0, 1.4), (1.0, 1.4)), ldc.ROI_RIGID)
+
+
 class RoiKindConstantsTest(unittest.TestCase):
     def test_constants_are_the_recorded_strings(self):
         """Records, logs and tests name the ROI kinds with these plain strings."""
