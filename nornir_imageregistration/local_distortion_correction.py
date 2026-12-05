@@ -147,6 +147,10 @@ AlignmentRecordDict = dict[tuple[int, int], nornir_imageregistration.EnhancedAli
 AlignmentRecordList = Sequence[nornir_imageregistration.EnhancedAlignmentRecord]
 AlignmentRecordKey = tuple[int, int]
 
+# Names of the two dual-candidate ROI kinds, stored in ``EnhancedAlignmentRecord.roi_candidate``.
+ROI_RIGID = 'rigid'
+ROI_EXACT = 'exact'
+
 
 _PHASE_TIMER = get_phase_timer()
 
@@ -2052,7 +2056,7 @@ def _attempt_align_points_translation_batched(
             fixed=fixed_stack,
             moving=moving_stack,
             valid=valid_mask,
-            roi_kinds=['exact' if flag else 'rigid' for flag in used_exact]))
+            roi_kinds=[ROI_EXACT if flag else ROI_RIGID for flag in used_exact]))
     del moving_stack
 
     with _PHASE_TIMER.section('record_assemble'):
@@ -2072,7 +2076,7 @@ def _attempt_align_points_translation_batched(
                 angle=0.0,
                 flipped_ud=False,
                 peak_ratio=float(peak_ratios[batch_pos]),
-                roi_candidate='exact' if bool(used_exact[batch_pos]) else 'rigid'))
+                roi_candidate=ROI_EXACT if bool(used_exact[batch_pos]) else ROI_RIGID))
     # An empty list is returned as-is. The measurement ran; every peak was simply
     # unusable. Reporting None here re-ran the whole grid through the serial peak
     # finder, which can disagree, so the control points depended on whether the
@@ -4228,7 +4232,7 @@ def _compute_zncc_for_candidates(
         [np.asarray(rec.peak, dtype=np.float64).reshape(2) for rec in cand_recs],
         dtype=np.float64)
     roi_kinds = [
-        getattr(rec, 'roi_candidate', None) or 'rigid'
+        getattr(rec, 'roi_candidate', None) or ROI_RIGID
         for rec in cand_recs
     ]
 
@@ -4248,7 +4252,7 @@ def _compute_zncc_for_candidates(
         peaks = np.asarray(
             [np.asarray(rec.peak, dtype=np.float64).reshape(2) for rec in cand_recs],
             dtype=np.float64)
-        roi_kinds = [getattr(rec, 'roi_candidate', None) or 'rigid' for rec in cand_recs]
+        roi_kinds = [getattr(rec, 'roi_candidate', None) or ROI_RIGID for rec in cand_recs]
 
     source_points = np.asarray(
         [np.asarray(rec.SourcePoint, dtype=np.float64).reshape(2) for rec in cand_recs],
@@ -4280,7 +4284,7 @@ def _compute_zncc_for_candidates(
             xp = cp.get_array_module(fixed_stack)
             exact_moving = None
             exact_nan = None
-            needs_exact = any(k == 'exact' for k in roi_kinds)
+            needs_exact = any(k == ROI_EXACT for k in roi_kinds)
             if needs_exact and not isinstance(
                     transform, nornir_imageregistration.transforms.IRigidTransform):
                 exact_moving, exact_nan = BuildExactMovingROIsBatched(
@@ -4292,8 +4296,8 @@ def _compute_zncc_for_candidates(
                     xp=xp)
 
             for kind, moving, nan_mask in (
-                    ('rigid', rigid_moving, rigid_nan),
-                    ('exact', exact_moving, exact_nan),
+                    (ROI_RIGID, rigid_moving, rigid_nan),
+                    (ROI_EXACT, exact_moving, exact_nan),
             ):
                 if moving is None:
                     continue
@@ -4347,7 +4351,7 @@ def _compute_zncc_for_candidates(
             continue
         try:
             use_exact = (
-                roi_kinds[i] == 'exact'
+                roi_kinds[i] == ROI_EXACT
                 and not isinstance(transform, nornir_imageregistration.transforms.IRigidTransform))
             if use_exact:
                 candidate_transform = transform
@@ -6772,7 +6776,7 @@ def AttemptAlignPoint(transform: nornir_imageregistration.ITransform,
     result, target_image_roi, source_image_roi, winning_transform = max(
         candidates, key=_candidate_key)
     result.roi_candidate = (  # type: ignore[attr-defined]
-        'rigid' if winning_transform is rigid_transform else 'exact')
+        ROI_RIGID if winning_transform is rigid_transform else ROI_EXACT)
 
     source_controlpoint = np.asarray(nornir_imageregistration.EnsureNumpyArray(
         winning_transform.InverseTransform(_target_pt_np.reshape(1, 2))), dtype=np.float64).ravel()[:2]

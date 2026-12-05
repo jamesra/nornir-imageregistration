@@ -260,5 +260,12 @@ class TestSelectiveExactCandidate(unittest.TestCase):
         self.assertTrue(all(rec.roi_candidate == 'rigid' for rec in records))
 
 
+class RoiKindConstantsTest(unittest.TestCase):
+    def test_constants_are_the_recorded_strings(self):
+        """Records, logs and tests name the ROI kinds with these plain strings."""
+        self.assertEqual(ldc.ROI_RIGID, 'rigid')
+        self.assertEqual(ldc.ROI_EXACT, 'exact')
+
+
 if __name__ == '__main__':
     unittest.main()
