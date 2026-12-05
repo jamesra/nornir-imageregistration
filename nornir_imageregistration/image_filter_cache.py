@@ -6,11 +6,9 @@ import shutil
 import multiprocessing
 import threading
 
-from skimage.filters import window
 import numpy as np
 from numpy.typing import NDArray, DTypeLike
 from typing import Callable
-import tempfile
 import os
 
 import skimage.filters
