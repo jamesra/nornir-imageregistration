@@ -641,8 +641,7 @@ _TaskProgressReporter = prettyoutput.TaskProgressReporter
 
 def ConvertImagesInDict(ImagesToConvertDict, Flip: bool = False, Flop: bool = False, InputBpp: int | None = None,
                         OutputBpp: int | None = None, Invert: bool = False,
-                        bDeleteOriginal: bool = False, RightLeftShift: int | None = None,
-                        AndValue: int | None = None, MinMax: tuple[float, float] | None = None,
+                        bDeleteOriginal: bool = False, MinMax: tuple[float, float] | None = None,
                         Gamma: float | None = None, progress_name: str | None = None,
                         progress_task_key: str | None = None, SourceGains: Mapping[str, float] | None = None):
     """
@@ -651,8 +650,6 @@ def ConvertImagesInDict(ImagesToConvertDict, Flip: bool = False, Flop: bool = Fa
     also fixes the 8-bit scale: every tile is quantized with the same 0..1 -> 0..255 mapping, not rescaled by its own
     maximum.
     MinMax is a tuple [Min,Max] passed to the -level parameter if it is not None
-    RightLeftShift is a tuple containing a right then left then return to center shift which should be done to remove useless bits from the data
-    I do not use an and because I do not calculate ImageMagick's quantum size yet.
     Every image must share the same colorspace
 
     :return: True if images were converted
