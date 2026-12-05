@@ -113,6 +113,15 @@ class TestConvertImagesInDictPyramidCpu(_TileDir):
             _core.ConvertImagesInDictPyramid(mapping, [], MinMax=MINMAX)
         get_bpp.assert_called_once_with(srcs[0])
 
+    def test_every_save_defaults_output_bpp_to_input_bpp(self) -> None:
+        """OutputBpp=None reaches SaveImage as InputBpp, not as None, on every level."""
+        srcs = self.write_tiles(count=2)
+        with mock.patch.object(_core, 'SaveImage', wraps=_core.SaveImage) as save:
+            _core.ConvertImagesInDictPyramid(self.outputs(srcs, 'L1'), [self.outputs(srcs, 'L2')], InputBpp=16,
+                                             MinMax=MINMAX)
+        self.assertEqual(4, save.call_count)
+        self.assertTrue(all(call.kwargs['bpp'] == 16 for call in save.call_args_list))
+
     def test_invalid_minmax_names_the_function(self) -> None:
         """A MinMax with min above max raises before any tile is read."""
         srcs = self.write_tiles(count=1)
@@ -181,15 +190,16 @@ class TestConvertImagesInDictGpuContrast(_TileDir):
             self.assertEqual(_load(defaulted[src]).dtype, np.uint16)
 
     def test_gpu_convert_matches_cpu_and_mixed_shape_tile_uses_cpu(self) -> None:
-        """ConvertImagesInDictGpu (flipped) matches the CPU reference; its mixed-shape fallback matches exactly."""
+        """ConvertImagesInDictGpu (flipped and flopped) matches the CPU reference; its mixed-shape fallback exactly."""
         srcs = self.write_tiles() + self.write_tiles(count=1, shape=(32, 40), prefix='odd')
         out = self.outputs(srcs, 'out')
-        self.assertTrue(_core.ConvertImagesInDictGpu(out, Flip=True, InputBpp=16, OutputBpp=8, MinMax=MINMAX,
-                                                     Gamma=GAMMA, batch_bytes=1))
+        self.assertTrue(_core.ConvertImagesInDictGpu(out, Flip=True, Flop=True, InputBpp=16, OutputBpp=8,
+                                                     MinMax=MINMAX, Gamma=GAMMA, batch_bytes=1))
         for src in srcs[:-1]:
-            self._assert_close(_load(out[src]), self.reference_pyramid(src, 8, MINMAX, GAMMA, flip=True)[0])
+            self._assert_close(_load(out[src]),
+                               self.reference_pyramid(src, 8, MINMAX, GAMMA, flip=True, flop=True)[0])
         np.testing.assert_array_equal(_load(out[srcs[-1]]),
-                                      self.reference_pyramid(srcs[-1], 8, MINMAX, GAMMA, flip=True)[0])
+                                      self.reference_pyramid(srcs[-1], 8, MINMAX, GAMMA, flip=True, flop=True)[0])
 
     def test_gpu_convert_defaults(self) -> None:
         """ConvertImagesInDictGpu: MinMax=None, OutputBpp=None, Gamma=None are full range, InputBpp, 1.0."""

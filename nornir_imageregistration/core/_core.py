@@ -4,6 +4,7 @@ scipy image arrays are indexed [y,x]
 
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 import bisect
 import math
 import multiprocessing
@@ -923,6 +924,67 @@ def _clear_gpu_convert_load_chunk(load_tasks: Sequence, start: int, end: int) ->
             task.returned_value = None
 
 
+@dataclass(frozen=True, slots=True)
+class _ContrastSettings:
+    """Bit depths, intensity cutoffs and gamma of one ConvertImagesInDict* call, with its defaults applied.
+
+    Built once per call by :meth:`resolve`; the per-tile steps read it instead of four loose parameters.
+    """
+
+    InputBpp: int | None
+    OutputBpp: int | None
+    MinMax: tuple[float, float] | None
+    Gamma: float
+
+    @classmethod
+    def resolve(cls, caller: str, ImagesToConvertDict: Mapping[str, str], InputBpp: int | None,
+                OutputBpp: int | None, MinMax: tuple[float, float] | None,
+                Gamma: float | None) -> '_ContrastSettings':
+        """Check MinMax and fill the defaults.
+
+        InputBpp is read from the first input path that exists, OutputBpp defaults to InputBpp, Gamma to 1.0.
+
+        :raises ValueError: MinMax has its minimum above its maximum; the message names *caller*.
+        """
+        if MinMax is not None and MinMax[0] > MinMax[1]:
+            raise ValueError(f"Invalid MinMax parameter passed to {caller}")
+
+        if InputBpp is None:
+            for k in ImagesToConvertDict:
+                if os.path.exists(k):
+                    InputBpp = nornir_shared.images.GetImageBpp(k)
+                    break
+
+        return cls(InputBpp=InputBpp,
+                   OutputBpp=InputBpp if OutputBpp is None else OutputBpp,
+                   MinMax=MinMax,
+                   Gamma=float(Gamma) if Gamma is not None else 1.0)
+
+    def unit_min_max(self, max_int_val: float | None) -> tuple[float, float]:
+        """MinMax in the 0..1 float space the GPU contrast kernel works in.
+
+        :param max_int_val: Largest value of an integer source dtype, or ``None`` for float sources (no scaling).
+        :return: ``(0.0, 1.0)`` when MinMax is ``None``.
+        """
+        if self.MinMax is None:
+            return 0.0, 1.0
+        min_val = float(self.MinMax[0])
+        max_val = float(self.MinMax[1])
+        if max_int_val is not None:
+            min_val /= max_int_val
+            max_val /= max_int_val
+        return min_val, max_val
+
+    def convert(self, image: NDArray, Flip: bool = False, Flop: bool = False) -> NDArray:
+        """Contrast-adjust one image on the CPU path (:func:`_ConvertSingleImage`)."""
+        return _ConvertSingleImage(image, Flip=Flip, Flop=Flop, MinMax=self.MinMax, Gamma=self.Gamma,
+                                   Bpp=self.InputBpp)
+
+    def save(self, path: str, image: NDArray) -> None:
+        """Save one output image at OutputBpp, optimized when it is a PNG."""
+        SaveImage(path, image, bpp=self.OutputBpp, **_save_image_ext_defaults(path))
+
+
 def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
                             Flip: bool = False,
                             Flop: bool = False,
@@ -999,19 +1061,8 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
     if len(ImagesToConvertDict) == 0:
         return False
 
-    if MinMax is not None and MinMax[0] > MinMax[1]:
-        raise ValueError("Invalid MinMax parameter passed to ConvertImagesInDictGpu")
-
-    if InputBpp is None:
-        for k in ImagesToConvertDict.keys():
-            if os.path.exists(k):
-                InputBpp = nornir_shared.images.GetImageBpp(k)
-                break
-
-    if OutputBpp is None:
-        OutputBpp = InputBpp
-
-    gamma_val = float(Gamma) if Gamma is not None else 1.0
+    settings = _ContrastSettings.resolve("ConvertImagesInDictGpu", ImagesToConvertDict,
+                                         InputBpp, OutputBpp, MinMax, Gamma)
     do_flip = bool(Flip)
     do_flop = bool(Flop)
 
@@ -1086,15 +1137,8 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
     max_int_val = float(nornir_imageregistration.ImageMaxPixelValue(first_array)) if is_int else None
     scale = (1.0 / max_int_val) if max_int_val else 1.0
 
-    # Normalise MinMax to [0, 1] float space once.  For int sources divide by max_int_val.
-    if MinMax is not None:
-        min_val = float(MinMax[0])
-        max_val = float(MinMax[1])
-        if is_int and max_int_val is not None:
-            min_val /= max_int_val
-            max_val /= max_int_val
-    else:
-        min_val, max_val = 0.0, 1.0
+    # Normalise MinMax to [0, 1] float space once.
+    min_val, max_val = settings.unit_min_max(max_int_val)
 
     # Chunk size from batch_bytes budget.
     tile_float32_elems = int(np.prod(tile_shape))
@@ -1199,13 +1243,9 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
                     for i, (out_path, arr) in enumerate(zip(chunk_out, arrays_chunk)):
                         if arr is None:
                             continue
-                        result = _ConvertSingleImage(arr, Flip=do_flip, Flop=do_flop,
-                                                     MinMax=MinMax, Gamma=gamma_val, Bpp=InputBpp)
-                        (_, ext) = os.path.splitext(out_path)
-                        kw: dict = {'optimize': True} if ext.lower() == '.png' else {}
+                        result = settings.convert(arr, Flip=do_flip, Flop=do_flop)
                         fallback_saves.append(
-                            save_pool.add_task(f"save {out_path}", SaveImage,
-                                               out_path, result, bpp=OutputBpp, **kw))
+                            save_pool.add_task(f"save {out_path}", settings.save, out_path, result))
                         tiles_completed += 1
                         in_path = input_paths[start + i]
                         reporter.update(
@@ -1233,7 +1273,7 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
                     batch = cp.flip(batch, axis=1)
                 if do_flop:
                     batch = cp.flip(batch, axis=2)
-                batch = _apply_contrast_gpu(batch, min_val, max_val, gamma_val,
+                batch = _apply_contrast_gpu(batch, min_val, max_val, settings.Gamma,
                                              max_int_val if is_int else None)
                 batch = batch.astype(original_dtype)
                 result_np: np.ndarray = cp.asnumpy(batch)
@@ -1244,11 +1284,8 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
                 for i, (out_path, arr) in enumerate(zip(chunk_out, arrays_chunk)):
                     if arr is None:
                         continue
-                    (_, ext) = os.path.splitext(out_path)
-                    kw = {'optimize': True} if ext.lower() == '.png' else {}
                     chunk_saves.append(
-                        save_pool.add_task(f"save {out_path}", SaveImage,
-                                           out_path, result_np[i], bpp=OutputBpp, **kw))
+                        save_pool.add_task(f"save {out_path}", settings.save, out_path, result_np[i]))
                     last_input_path = input_paths[start + i]
 
                 tiles_completed += sum(1 for a in arrays_chunk if a is not None)
@@ -1298,10 +1335,7 @@ def ConvertImagesInDictGpu(ImagesToConvertDict: dict[str, str],
 def _convert_and_build_pyramid_tile(
     input_path: str,
     all_output_paths: list[str],
-    MinMax: tuple[float, float] | None,
-    gamma_val: float,
-    InputBpp: int | None,
-    OutputBpp: int | None,
+    settings: _ContrastSettings,
 ) -> None:
     """Load one tile, contrast-adjust it, and build all pyramid levels (CPU, single-tile).
 
@@ -1310,28 +1344,18 @@ def _convert_and_build_pyramid_tile(
         The first entry is the contrast-adjusted full-resolution output; subsequent
         entries receive 2× area-average downsampled versions, chained from the
         previous level.
-    :param MinMax: Intensity cutoff tuple, or ``None``.
-    :param gamma_val: Gamma exponent (1.0 = no correction).
-    :param InputBpp: Bits-per-pixel of the source image (used by
-        :func:`_ConvertSingleImage`).
-    :param OutputBpp: Bits-per-pixel for all output images.
+    :param settings: Contrast and bit depths; every level is saved at its OutputBpp.
     """
     arr = _LoadImageByExtension(input_path, None)
     if arr is None:
         return
 
-    result = _ConvertSingleImage(arr, MinMax=MinMax, Gamma=gamma_val, Bpp=InputBpp)
+    prev = settings.convert(arr)
+    settings.save(all_output_paths[0], prev)
 
-    (_, ext) = os.path.splitext(all_output_paths[0])
-    kw: dict = {'optimize': True} if ext.lower() == '.png' else {}
-    SaveImage(all_output_paths[0], result, bpp=OutputBpp, **kw)
-
-    prev = result
     for out_path in all_output_paths[1:]:
         prev = _downsample2x_cpu(prev)
-        (_, ext) = os.path.splitext(out_path)
-        kw = {'optimize': True} if ext.lower() == '.png' else {}
-        SaveImage(out_path, prev, bpp=OutputBpp, **kw)
+        settings.save(out_path, prev)
 
 
 def _save_image_ext_defaults(out_path: str) -> dict:
@@ -1492,19 +1516,8 @@ def ConvertImagesInDictPyramid(ImagesToConvertDict: dict[str, str],
     if len(ImagesToConvertDict) == 0:
         return False
 
-    if MinMax is not None and MinMax[0] > MinMax[1]:
-        raise ValueError("Invalid MinMax parameter passed to ConvertImagesInDictPyramid")
-
-    if InputBpp is None:
-        for k in ImagesToConvertDict.keys():
-            if os.path.exists(k):
-                InputBpp = nornir_shared.images.GetImageBpp(k)
-                break
-
-    if OutputBpp is None:
-        OutputBpp = InputBpp
-
-    gamma_val = float(Gamma) if Gamma is not None else 1.0
+    settings = _ContrastSettings.resolve("ConvertImagesInDictPyramid", ImagesToConvertDict,
+                                         InputBpp, OutputBpp, MinMax, Gamma)
 
     prettyoutput.CurseString('Stage', "ConvertImagesInDictPyramid")
 
@@ -1522,7 +1535,7 @@ def ConvertImagesInDictPyramid(ImagesToConvertDict: dict[str, str],
         t = pool.add_task(
             f"convert+pyramid {input_path}",
             _convert_and_build_pyramid_tile,
-            input_path, all_output_paths, MinMax, gamma_val, InputBpp, OutputBpp,
+            input_path, all_output_paths, settings,
         )
         tasks.append((t, input_path))
 
@@ -1607,19 +1620,8 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
     if len(ImagesToConvertDict) == 0:
         return False
 
-    if MinMax is not None and MinMax[0] > MinMax[1]:
-        raise ValueError("Invalid MinMax parameter passed to ConvertImagesInDictGpuPyramid")
-
-    if InputBpp is None:
-        for k in ImagesToConvertDict.keys():
-            if os.path.exists(k):
-                InputBpp = nornir_shared.images.GetImageBpp(k)
-                break
-
-    if OutputBpp is None:
-        OutputBpp = InputBpp
-
-    gamma_val = float(Gamma) if Gamma is not None else 1.0
+    settings = _ContrastSettings.resolve("ConvertImagesInDictGpuPyramid", ImagesToConvertDict,
+                                         InputBpp, OutputBpp, MinMax, Gamma)
 
     prettyoutput.CurseString('Stage', "ConvertImagesInDictGpuPyramid")
 
@@ -1649,15 +1651,7 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
     is_int = nornir_imageregistration.IsIntArray(original_dtype)
     max_int_val = float(nornir_imageregistration.ImageMaxPixelValue(first_array)) if is_int else None
     scale = (1.0 / max_int_val) if max_int_val else 1.0
-
-    if MinMax is not None:
-        min_val = float(MinMax[0])
-        max_val = float(MinMax[1])
-        if is_int and max_int_val is not None:
-            min_val /= max_int_val
-            max_val /= max_int_val
-    else:
-        min_val, max_val = 0.0, 1.0
+    min_val, max_val = settings.unit_min_max(max_int_val)
 
     tile_float32_elems = int(np.prod(tile_shape))
     tile_float32_bytes = tile_float32_elems * 4
@@ -1701,9 +1695,6 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
     pinned_buf = np.frombuffer(pinned, dtype=np.float32,
                                count=tile_float32_elems).reshape(tile_shape)
 
-    def _png_kw(path: str) -> dict:
-        return {'optimize': True} if os.path.splitext(path)[1].lower() == '.png' else {}
-
     def _process_tile(in_path: str, out_path: str, arr: np.ndarray | None) -> None:
         """Contrast-adjust one tile and write its full pyramid (GPU, CPU fallback)."""
         if arr is None:
@@ -1715,17 +1706,14 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
             prettyoutput.Log(
                 f"ConvertImagesInDictGpuPyramid: tile shape {arr.shape} != {tile_shape}; "
                 f"processing {in_path} on CPU")
-            result = _ConvertSingleImage(arr, MinMax=MinMax, Gamma=gamma_val, Bpp=InputBpp)
-            save_pool.add_task(f"save {out_path}", SaveImage,
-                               out_path, result, bpp=OutputBpp, **_png_kw(out_path))
-            prev_cpu = result
+            prev_cpu = settings.convert(arr)
+            save_pool.add_task(f"save {out_path}", settings.save, out_path, prev_cpu)
             for pyr_output_dict in PyramidOutputDicts:
                 prev_cpu = _downsample2x_cpu(prev_cpu)
                 pyr_out = pyr_output_dict.get(in_path)
                 if pyr_out is None:
                     continue
-                save_pool.add_task(f"save {pyr_out}", SaveImage,
-                                   pyr_out, prev_cpu, bpp=OutputBpp, **_png_kw(pyr_out))
+                save_pool.add_task(f"save {pyr_out}", settings.save, pyr_out, prev_cpu)
             return
 
         # Single-pass cast + normalise into the reused pinned buffer.
@@ -1735,13 +1723,12 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
         gpu_tile = cp.asarray(pinned_buf)
 
         # GPU: level / gamma / clip (operates on (H, W) via ... indexing).
-        gpu_tile = _apply_contrast_gpu(gpu_tile, min_val, max_val, gamma_val,
+        gpu_tile = _apply_contrast_gpu(gpu_tile, min_val, max_val, settings.Gamma,
                                        max_int_val if is_int else None)
 
         # Level 1: D→H (fresh host array, independent of pinned_buf) and save.
         result_l1 = cp.asnumpy(gpu_tile.astype(original_dtype))
-        save_pool.add_task(f"save {out_path}", SaveImage,
-                           out_path, result_l1, bpp=OutputBpp, **_png_kw(out_path))
+        save_pool.add_task(f"save {out_path}", settings.save, out_path, result_l1)
 
         # Pyramid levels: chain 2× downsamples in float32 on the GPU; for each
         # requested level convert to target dtype, D→H, and dispatch the save.
@@ -1752,8 +1739,7 @@ def ConvertImagesInDictGpuPyramid(ImagesToConvertDict: dict[str, str],
             if pyr_out is None:
                 continue
             result_pyr = cp.asnumpy(prev.astype(original_dtype))
-            save_pool.add_task(f"save {pyr_out}", SaveImage,
-                               pyr_out, result_pyr, bpp=OutputBpp, **_png_kw(pyr_out))
+            save_pool.add_task(f"save {pyr_out}", settings.save, pyr_out, result_pyr)
 
         del gpu_tile, prev
 
