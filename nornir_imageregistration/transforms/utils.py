@@ -572,7 +572,14 @@ def FixedBoundingBox(transforms: Sequence[ITransform], images: list[nornir_image
         elif isinstance(t, nornir_imageregistration.transforms.RigidTranslation):
             # If there are no images we cannot calculate the bounding box
             if images is None or len(images) == 0:
-                raise ValueError("Cannot calculate bounding box of rigid transform without images")
+                # Unless Mosaic.EnsureTransformsHaveMappedBoundingBoxes gave the transform its image extent
+                mapped_bbox = getattr(t, 'MappedBoundingBox', None)
+                if mapped_bbox is None:
+                    raise ValueError("Cannot calculate bounding box of rigid transform without images; pass images "
+                                     "or call Mosaic.EnsureTransformsHaveMappedBoundingBoxes first")
+                corners = nornir_imageregistration.EnsureNumpyArray(t.Transform(mapped_bbox.Corners))
+                mbb[i, :] = Rectangle.CreateBoundingRectangleForPoints(corners).ToArray()
+                continue
 
             # Figure out if images is an iterable or just a single size for all tiles
             t_rigid = t  # type: nornir_imageregistration.transforms.RigidTranslation

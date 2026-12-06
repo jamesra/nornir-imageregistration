@@ -146,10 +146,12 @@ class Mosaic(object):
 
     def EnsureTransformsHaveMappedBoundingBoxes(self, image_scale, image_path, all_same_dims=True):
         '''
-        If a transform does not have a mapped bounding box, define it using the image dimensions
-        :param image_path:
-        :param float image_scale: Downsample factor of image files
-        :parma str image_path: Directory containing image files
+        If a transform does not have a mapped bounding box, define it using the image dimensions.
+        Rigid transforms (Stage, Translated mosaics) never have one, so this gives them their image extent and
+        FixedBoundingBox can then be computed without passing images.
+        :param float image_scale: Image pixels per full-resolution pixel, the inverse of the downsample
+                                  (0.125 for downsample-8 images). The image size is divided by it.
+        :param str image_path: Directory containing image files
         :param bool all_same_dims: If true, cache image dimensions and re-use for all transforms. 
         '''
 
@@ -157,7 +159,8 @@ class Mosaic(object):
 
         for (file, transform) in self.ImageToTransform.items():
 
-            if transform.MappedBoundingBox is None:
+            # RigidTranslation has no MappedBoundingBox attribute until this method sets one.
+            if getattr(transform, 'MappedBoundingBox', None) is None:
                 # When all_same_dims is False, never reuse a prior tile's shape.
                 mapped_bbox_shape = cached_tile_shape if all_same_dims else None
                 if mapped_bbox_shape is None:
