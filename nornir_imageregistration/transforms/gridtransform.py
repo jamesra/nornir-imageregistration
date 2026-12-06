@@ -83,8 +83,14 @@ def _grid_on_current_targets(grid: ITKGridDivision, target_points: NDArray[np.fl
     """
     grid_targets = grid.TargetPoints
     if grid_targets is not None and grid_targets.shape == target_points.shape:
+        # The two can sit on different backends (GridTransform keeps host points over a grid whose targets
+        # stayed on the device, e.g. after AddTransforms under CuPy), so compare on target_points' backend.
         xp = cp.get_array_module(target_points)
-        if bool(xp.array_equal(xp.asarray(grid_targets), target_points)):
+        if xp is np:
+            grid_targets = nornir_imageregistration.EnsureNumpyArray(grid_targets)
+        else:
+            grid_targets = nornir_imageregistration.EnsureCupyArray(grid_targets)
+        if bool(xp.array_equal(grid_targets, target_points)):
             return grid
     return grid.WithTargetPoints(target_points.copy())
 

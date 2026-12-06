@@ -106,6 +106,8 @@ class MosaicPointRemapper:
             box = transform.MappedBoundingBox  # translation-only transforms carry no bounding box
         except (AttributeError, NotImplementedError, ValueError):
             return DEFAULT_TILE_SHAPE
+        if box is None:  # rigid transforms have the attribute but hold no box until one is mapped
+            return DEFAULT_TILE_SHAPE
         height, width = float(box.MaxY - box.MinY), float(box.MaxX - box.MinX)
         if height > 0 and width > 0:
             return height, width

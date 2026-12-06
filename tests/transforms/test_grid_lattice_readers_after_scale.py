@@ -209,3 +209,34 @@ def test_nearest_source_point_after_scale(grid_class, scale_method) -> None:
     distance, index = (np.ravel(x.get() if hasattr(x, 'get') else x)[0] for x in (distance, index))
     assert float(distance) == pytest.approx(0.0, abs=1e-6)
     assert int(index) == 24
+
+
+# A host grid transform over a grid whose targets are on the device ----------------------------------------------
+
+def _cupy_device_available() -> bool:
+    try:
+        import cupy
+        cupy.cuda.runtime.getDeviceCount()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _cupy_device_available(), reason="needs CuPy with a GPU")
+@pytest.mark.parametrize('change', ['Scale', 'ScaleFixed', 'TranslateFixed'])
+def test_host_grid_transform_with_device_grid_targets_saves_after_a_change(change) -> None:
+    """GridTransform keeps host points while its grid's targets can stay on the device (AddTransforms under
+    CuPy); reading ``.grid`` after a change must compare across backends instead of raising, and saving must
+    work (review of 2ce5402, 2026-12-05)."""
+    import cupy
+    grid = _grid()
+    grid.TargetPoints = cupy.asarray(grid.TargetPoints)
+    transform = GridTransform(grid)
+    expected = GridTransform(_grid())
+    if change == 'TranslateFixed':
+        transform.TranslateFixed(np.array([3.0, -2.0]))
+        expected.TranslateFixed(np.array([3.0, -2.0]))
+    else:
+        getattr(transform, change)(2.0)
+        getattr(expected, change)(2.0)
+    assert transform.ToITKString() == expected.ToITKString()

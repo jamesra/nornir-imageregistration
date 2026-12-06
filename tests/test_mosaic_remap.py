@@ -75,6 +75,14 @@ class TestMosaicPointRemapper(unittest.TestCase):
         with self.assertRaises(ValueError):
             MosaicPointRemapper(_mosaic({"000.png": (0.0, 0.0)}), _mosaic({"001.png": (0.0, 0.0)}), tile_shape=TILE)
 
+    def test_without_a_tile_shape_rigid_tiles_use_the_default_shape(self) -> None:
+        """Rigid transforms have a MappedBoundingBox attribute that is None until a box is mapped; the remapper
+        must fall back to the default tile shape as it did before the attribute existed (pose_check.py and
+        remap_mosaic_points.py call it without tile_shape)."""
+        remapper = MosaicPointRemapper(self.old, self.new)
+        result = remapper.remap(np.array([[50.0, 50.0]]))
+        self.assertEqual(result.status[0], RemapStatus.MAPPED)
+
 
 if __name__ == "__main__":
     unittest.main()
