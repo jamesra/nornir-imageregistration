@@ -7,6 +7,9 @@ Contains some helper classes for organizing a grid of points placed over an imag
 Used with the slice-to-slice grid refinement code
 """
 
+import copy
+from typing import Self
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -195,6 +198,20 @@ class GridDivisionBase(IGrid):
     def axis_points(self):
         """The points along the axis, in source space, where the grid lines intersect the axis"""
         return self._axis_points
+
+    def ScaledSource(self, scalar: float) -> Self:
+        """Return a copy whose source-space lattice (points, axes, spacing, shape) is scaled by *scalar*.
+
+        Grid transforms call this from Scale and ScaleWarped, so the lattice their forward interpolator and host
+        copies read stays on their control points. A copy, not an in-place change, because the grid object may be
+        shared with another transform. Target points are left alone; the transform owns them.
+        """
+        scaled = copy.copy(self)
+        scaled._SourcePoints = self._SourcePoints * scalar
+        scaled._axis_points = [axis * scalar for axis in self._axis_points]
+        scaled._grid_spacing = self._grid_spacing * scalar  # type: ignore[assignment]
+        scaled._source_shape = self._source_shape * scalar  # type: ignore[assignment]
+        return scaled
 
     def PopulateTargetPoints(self, transform: ITransform) -> NDArray[np.floating] | None:
         """Map source lattice through *transform*; keep the Transform output backend.

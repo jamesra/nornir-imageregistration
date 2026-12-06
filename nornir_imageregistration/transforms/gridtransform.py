@@ -605,11 +605,13 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
     def Scale(self, scalar):
         """Scale both warped and control space by scalar"""
         self._points *= scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleWarped(self, scalar):
         """Scale source space control points by scalar"""
         self._points[:, 2:4] = self._points[:, 2:4] * scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleFixed(self, scalar):
@@ -916,11 +918,13 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
     def Scale(self, scalar):
         """Scale both warped and control space by scalar"""
         self._points *= scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleWarped(self, scalar):
         """Scale source space control points by scalar"""
         self._points[:, 2:4] = self._points[:, 2:4] * scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleFixed(self, scalar):
@@ -1225,11 +1229,13 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
     def Scale(self, scalar):
         """Scale both warped and control space by scalar"""
         self._points *= scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleWarped(self, scalar):
         """Scale source space control points by scalar"""
         self._points[:, 2:4] = self._points[:, 2:4] * scalar
+        self._grid = self._grid.ScaledSource(scalar)  # forward interpolator and host copies read the lattice
         self.OnTransformChanged()
 
     def ScaleFixed(self, scalar):
