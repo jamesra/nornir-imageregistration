@@ -2254,21 +2254,8 @@ def _scale_tile_transform_for_warp(tile: nornir_imageregistration.Tile,
     nornir_imageregistration.ITransform, float]:
     """Apply the same source/target scaling rules as ``TransformTile``."""
     source_space_scale = 1.0 / tile.image_to_source_space_scale
-    transform = tile.Transform
-    if source_space_scale == target_space_scale:
-        if source_space_scale != 1.0:
-            scaled_transform = nornir_imageregistration.assemble_tiles.__CreateScalableTransformCopy(tile.Transform)
-            scaled_transform.Scale(source_space_scale)
-            transform = scaled_transform
-    else:
-        if source_space_scale != 1.0:
-            scaled_transform = nornir_imageregistration.assemble_tiles.__CreateScalableTransformCopy(tile.Transform)
-            scaled_transform.ScaleWarped(source_space_scale)  # type: ignore[attr-defined]
-            transform = scaled_transform
-        if target_space_scale != 1.0:
-            scaled_transform = nornir_imageregistration.assemble_tiles.__CreateScalableTransformCopy(tile.Transform)
-            scaled_transform.ScaleFixed(target_space_scale)  # type: ignore[attr-defined]
-            transform = scaled_transform
+    transform = nornir_imageregistration.assemble_tiles._build_scaled_transform(
+        tile.Transform, source_space_scale, target_space_scale)
     return transform, source_space_scale
 
 

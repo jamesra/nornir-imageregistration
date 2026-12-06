@@ -341,15 +341,14 @@ def _build_scaled_transform(
             scaled_transform.Scale(source_space_scale)
             transform = scaled_transform
     else:
+        # One copy takes both scales; copying base_transform again for ScaleFixed dropped ScaleWarped.
+        scaled_transform = __CreateScalableTransformCopy(base_transform)
         if source_space_scale != 1.0:
-            scaled_transform = __CreateScalableTransformCopy(base_transform)
             scaled_transform.ScaleWarped(source_space_scale)  # type: ignore[attr-defined]
-            transform = scaled_transform
 
         if target_space_scale != 1.0:
-            scaled_transform = __CreateScalableTransformCopy(base_transform)
             scaled_transform.ScaleFixed(target_space_scale)  # type: ignore[attr-defined]
-            transform = scaled_transform
+        transform = scaled_transform
     return transform
 
 
