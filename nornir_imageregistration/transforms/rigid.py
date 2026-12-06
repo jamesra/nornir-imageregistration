@@ -587,15 +587,15 @@ class Rigid(base.ITransformSourceRotation, base.ITransformFlip, RigidTranslation
 
         self._pin_source_point_under_mutation(source_point_yx, mutate)
 
-    def Scale(self, value: float):
+    def Scale(self, scalar: float):
 
         # We aren't changing the relative scale of either space compared to the other
         # We are changing the scale of both spaces, so we scale the target and source center of rotation offsets
         # Do not call super, this method is a replacement
-        # self._scalar *= value
-        self._target_offset = (self._target_offset * value).astype(np.float32)
-        self._source_space_center_of_rotation = (self._source_space_center_of_rotation * value).astype(np.float32)
-        self._scale_mapped_bounding_box(value)
+        # self._scalar *= scalar
+        self._target_offset = (self._target_offset * scalar).astype(np.float32)
+        self._source_space_center_of_rotation = (self._source_space_center_of_rotation * scalar).astype(np.float32)
+        self._scale_mapped_bounding_box(scalar)
         self._update_transform_matrix()
         self.OnTransformChanged()
 

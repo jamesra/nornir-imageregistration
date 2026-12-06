@@ -696,7 +696,10 @@ class StosFile(object):
         self.Transform = nornir_imageregistration.transforms.TransformToIRToolsString(transformObj,
                                                                                       bounds=self.MappedImageDim)
 
-        self._Downsample *= scalar  # type: ignore[operator]
+        # Coordinates multiplied by scalar are images downsampled scalar times less (ChangeStosGridPixelSpacing
+        # sets newspacing for scale oldspacing / newspacing). Most .stos names carry no downsample; leave it unknown.
+        if self._Downsample is not None:
+            self._Downsample = self._Downsample / scalar
 
     def Save(self, filename: str, AddMasks: bool = True, relative_paths: bool = True):
         """Write this STOS file to disk, preferring relative image paths when expressible.
