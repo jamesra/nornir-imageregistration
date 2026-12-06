@@ -114,6 +114,29 @@ class RigidTranslation(base.ITransformScaling,
     _target_offset: NDArray[np.floating]  # Amount to translate the points after centering and rotation
     _source_space_center_of_rotation: NDArray[np.floating]  # Where the center of rotation lies
     _angle = 0  # Angle in radians, zero for this base class
+    # Source-space extent of the tile image, if known. A rigid transform has no extent of its own;
+    # Mosaic.EnsureTransformsHaveMappedBoundingBoxes sets it from the image size. Not written to .mosaic/.stos.
+    _mapped_bounding_box: Rectangle | None = None
+
+    @property
+    def MappedBoundingBox(self) -> Rectangle | None:
+        """Source-space extent of the mapped image, or None when no image size has been given."""
+        return self._mapped_bounding_box
+
+    @MappedBoundingBox.setter
+    def MappedBoundingBox(self, value: Rectangle | None) -> None:
+        self._mapped_bounding_box = None if value is None else Rectangle.PrimitiveToRectangle(value)
+
+    def _scale_mapped_bounding_box(self, scalar: float) -> None:
+        """Scale the source-space extent about the origin, as source coordinates scale."""
+        if self._mapped_bounding_box is not None:
+            self._mapped_bounding_box = Rectangle.scale_on_origin(self._mapped_bounding_box, scalar)
+
+    def _translate_mapped_bounding_box(self, offset: NDArray[np.floating]) -> None:
+        """Move the source-space extent by offset, as source coordinates move."""
+        if self._mapped_bounding_box is not None:
+            self._mapped_bounding_box = Rectangle.translate(self._mapped_bounding_box,
+                                                            np.asarray(offset, dtype=np.float64).ravel()[:2])
 
     @property
     def angle(self):
@@ -154,6 +177,7 @@ class RigidTranslation(base.ITransformScaling,
     def TranslateWarped(self, offset: NDArray[np.floating]):
         """Translate all warped points by the specified amount"""
         self._target_offset = self._target_offset - np.asarray(offset, dtype=np.float32).ravel()[:2]
+        self._translate_mapped_bounding_box(offset)
         self.OnTransformChanged()
 
     def RotateFixed(self, rangle: float, rotation_center: NDArray[np.floating] | None):
@@ -169,6 +193,7 @@ class RigidTranslation(base.ITransformScaling,
         """Scale both warped and control space by scalar"""
         self._target_offset = (self._target_offset * scalar).astype(np.float32)
         self._source_space_center_of_rotation = (self._source_space_center_of_rotation * scalar).astype(np.float32)
+        self._scale_mapped_bounding_box(scalar)
         self.OnTransformChanged()
 
     @property
@@ -216,7 +241,8 @@ class RigidTranslation(base.ITransformScaling,
         # _target_offset and _source_space_center_of_rotation are always NumPy (see __init__).
         odict = {'_angle': self._angle, '_target_offset': (self._target_offset[0], self._target_offset[1]),
                  '_source_space_center_of_rotation': (self._source_space_center_of_rotation[0],
-                                                      self._source_space_center_of_rotation[1])}
+                                                      self._source_space_center_of_rotation[1]),
+                 '_mapped_bounding_box': self._mapped_bounding_box}
 
         return odict
 
@@ -569,6 +595,7 @@ class Rigid(base.ITransformSourceRotation, base.ITransformFlip, RigidTranslation
         # self._scalar *= value
         self._target_offset = (self._target_offset * value).astype(np.float32)
         self._source_space_center_of_rotation = (self._source_space_center_of_rotation * value).astype(np.float32)
+        self._scale_mapped_bounding_box(value)
         self._update_transform_matrix()
         self.OnTransformChanged()
 
@@ -581,6 +608,7 @@ class Rigid(base.ITransformSourceRotation, base.ITransformFlip, RigidTranslation
     def TranslateWarped(self, offset: NDArray[np.floating]):
         """Translate all warped points by the specified amount"""
         self._target_offset = self._target_offset - np.asarray(offset, dtype=np.float32).ravel()[:2]
+        self._translate_mapped_bounding_box(offset)
         self._update_transform_matrix()
         self.OnTransformChanged()
 
@@ -726,6 +754,7 @@ class CenteredSimilarity2DTransform(Rigid, base.ITransformRelativeScaling):
     def ScaleWarped(self, scalar: float):
         """Scale source space control points by scalar"""
         self._scalar /= scalar
+        self._scale_mapped_bounding_box(scalar)
         self._update_transform_matrix()
         self.OnTransformChanged()
 

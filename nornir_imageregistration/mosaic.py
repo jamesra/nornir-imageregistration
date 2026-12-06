@@ -159,7 +159,8 @@ class Mosaic(object):
 
         for (file, transform) in self.ImageToTransform.items():
 
-            # RigidTranslation has no MappedBoundingBox attribute until this method sets one.
+            # Rigid transforms carry MappedBoundingBox as state (None until set here); getattr covers
+            # any transform type without the attribute.
             if getattr(transform, 'MappedBoundingBox', None) is None:
                 # When all_same_dims is False, never reuse a prior tile's shape.
                 mapped_bbox_shape = cached_tile_shape if all_same_dims else None
