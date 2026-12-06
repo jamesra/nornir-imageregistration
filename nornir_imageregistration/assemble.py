@@ -1139,11 +1139,13 @@ def _host_grid_division_from_grid(grid: nornir_imageregistration.ITKGridDivision
         cell_size=nornir_imageregistration.EnsureNumpyArray(grid.cell_size),
         grid_dims=nornir_imageregistration.EnsureNumpyArray(grid.grid_dims),
     )
-    # Copy the source lattice rather than trust the recomputation: after Scale or ScaleWarped it need not lie on
-    # integer source_shape, which the constructor truncates. For an unscaled grid the values are identical.
+    # Copy the source lattice rather than trust the recomputation: after Scale or ScaleWarped it is the scaled
+    # lattice, which a recomputation from the scaled shape matches only to rounding. For an unscaled grid the values
+    # are identical.
     host_grid._SourcePoints = nornir_imageregistration.EnsureNumpyArray(grid.SourcePoints)
     host_grid._axis_points = [nornir_imageregistration.EnsureNumpyArray(axis) for axis in grid.axis_points]
     host_grid._grid_spacing = nornir_imageregistration.EnsureNumpyArray(grid.grid_spacing)
+    host_grid._source_shape = nornir_imageregistration.EnsureNumpyArray(grid.source_shape)
     host_grid.TargetPoints = nornir_imageregistration.EnsureNumpyArray(target_points)
     return host_grid
 

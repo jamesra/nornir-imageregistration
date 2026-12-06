@@ -2373,8 +2373,9 @@ def _grid_transform_matches_lattice(
     if grid_dims != resolved_mesh_shape or cell_size != resolved_cell_size:
         return False
 
-    existing_source_shape = np.asarray(grid.source_shape, dtype=np.int64)
-    return bool(np.array_equal(existing_source_shape, np.asarray(source_shape, dtype=np.int64)))
+    # Compare as floats: a scaled grid's shape can be fractional, and truncating it would call it a match.
+    existing_source_shape = np.asarray(grid.source_shape, dtype=np.float64)
+    return bool(np.array_equal(existing_source_shape, np.asarray(source_shape, dtype=np.float64)))
 
 
 def _initialize_tile_grid_transforms(

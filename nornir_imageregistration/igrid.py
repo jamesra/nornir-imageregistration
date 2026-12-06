@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,4 +45,9 @@ class IGrid(ABC):
     @property
     def axis_points(self) -> list[NDArray[np.floating]]:
         """The points along the axis, in source space, where the grid lines intersect the axis"""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def WithTargetPoints(self, target_points: NDArray[np.floating]) -> Self:
+        """Return a copy on this same source lattice whose TargetPoints are *target_points*."""
         raise NotImplementedError()

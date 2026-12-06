@@ -213,6 +213,18 @@ class GridDivisionBase(IGrid):
         scaled._source_shape = self._source_shape * scalar  # type: ignore[assignment]
         return scaled
 
+    def WithTargetPoints(self, target_points: NDArray[np.floating]) -> Self:
+        """Return a copy on this same source lattice whose TargetPoints are *target_points*.
+
+        For code that builds a new transform on an existing grid's lattice. Rebuilding the lattice from
+        source_shape, cell_size and grid_dims instead loses a lattice that is not the constructor's own (a scaled
+        one, or a CenteredGridDivision). The copy shares the lattice arrays, which are replaced, never changed in
+        place.
+        """
+        copied = copy.copy(self)
+        copied.TargetPoints = target_points
+        return copied
+
     def PopulateTargetPoints(self, transform: ITransform) -> NDArray[np.floating] | None:
         """Map source lattice through *transform*; keep the Transform output backend.
 
@@ -449,7 +461,12 @@ class ITKGridDivision(GridDivisionBase):
         """
         super(ITKGridDivision, self).__init__()
 
+        exact_source_shape = np.asarray(source_shape, np.float64)
         source_shape = np.asarray(source_shape, np.int64)
+        if not np.array_equal(source_shape, exact_source_shape):
+            # A scaled lattice (Scale(0.5) of an odd-sized grid, or a .stos saved from one) has a fractional shape.
+            # Truncating it would move every lattice point; integer shapes stay int64 as they always were.
+            source_shape = exact_source_shape  # type: ignore[assignment]
 
         if cell_size is None:
             if grid_dims is None and grid_spacing is None:
@@ -488,7 +505,7 @@ class ITKGridDivision(GridDivisionBase):
             raise ValueError(
                 "No source points generated.  Source Shape: {source_shape} Cell Size: {cell_size} Grid Dims: {grid_dims} Grid Spacing: {grid_spacing}")
 
-        self._source_shape = source_shape
+        self._source_shape = source_shape  # type: ignore[assignment]  # float64 when fractional (see above)
 
         self._TargetPoints = self.PopulateTargetPoints(transform) if transform is not None else None  # type: ignore[assignment]
 

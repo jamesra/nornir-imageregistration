@@ -329,11 +329,9 @@ def _control_points_from_blended_targets(transform: IControlPoints,
     source_points = xp.asarray(source_points)
     use_gpu = xp is cp or nornir_imageregistration.UsingCupy()
     if isinstance(transform, nornir_imageregistration.transforms.IGridTransform):
-        output_grid = nornir_imageregistration.ITKGridDivision(source_shape=transform.grid.source_shape,
-                                                               cell_size=transform.grid.cell_size,
-                                                               grid_dims=transform.grid.grid_dims,
-                                                               transform=None)
-        output_grid.TargetPoints = output_target_points
+        # Same source lattice; rebuilding it from the (possibly scaled, fractional) source_shape would move it.
+        output_grid: nornir_imageregistration.ITKGridDivision = transform.grid.WithTargetPoints(  # type: ignore[assignment]
+            output_target_points)
         if use_gpu:
             return nornir_imageregistration.transforms.GridWithRBFFallback_GPUComponent(output_grid)
         return nornir_imageregistration.transforms.GridWithRBFFallback(output_grid)

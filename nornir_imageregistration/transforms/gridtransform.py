@@ -60,6 +60,35 @@ def itk_control_point_strings(points: NDArray) -> list[str]:
     return [f" {float_to_shortest_string(x, 3)} {float_to_shortest_string(y, 3)}" for y, x in target_yx]
 
 
+def _itk_image_size_string(size: float) -> str:
+    """The image width or height ``ToITKString`` writes, from which ``ParseGridTransform`` rebuilds the lattice.
+
+    Integer sizes (every unscaled grid; its lattice extent is the image size to within rounding) keep the ``:g``
+    text they always had. A scaled grid can have a fractional size (Scale(1/3) of 301 px is 100.333...), where
+    ``:g``'s six significant digits would move the reloaded lattice, so it gets six decimal places instead.
+    """
+    if abs(size - round(size)) <= 1e-6:
+        return f"{size:g}"
+    return float_to_shortest_string(size, 6)
+
+
+def _grid_on_current_targets(grid: ITKGridDivision, target_points: NDArray[np.floating]) -> ITKGridDivision:
+    """Return *grid* if it holds *target_points*, otherwise a copy on the same lattice that does.
+
+    A grid transform keeps its target points in ``_points``; the grid's own copy went stale after Scale,
+    ScaleFixed, TranslateFixed, RotateTargetPoints and target edits, and readers of ``transform.grid`` (the refine
+    preview snapshot, AddTransforms) rebuilt transforms from it. When nothing moved the same object comes back,
+    so an unscaled, unedited transform's grid is untouched. Accepts NumPy or CuPy; the copy follows
+    *target_points*.
+    """
+    grid_targets = grid.TargetPoints
+    if grid_targets is not None and grid_targets.shape == target_points.shape:
+        xp = cp.get_array_module(target_points)
+        if bool(xp.array_equal(xp.asarray(grid_targets), target_points)):
+            return grid
+    return grid.WithTargetPoints(target_points.copy())
+
+
 def _assemble_inverse_use_scipy() -> bool:
     """When True on CuPy, build grid inverse interpolators with SciPy Qhull instead of CuPy Delaunay.
 
@@ -474,6 +503,8 @@ def _grid_point_pairs_in_rect(point_pairs: NDArray[np.floating], query_yx: NDArr
 class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTranslation,
                     ITransformTargetRotation, ITargetSpaceControlPointEdit,
                     IGridTransform, ITriangulatedTargetSpace, ControlPointBase):
+    # True after anything may have moved the target points; the grid property then brings the grid's copy in step.
+    _grid_targets_stale: bool = True
 
     @property
     def type(self) -> TransformType:
@@ -481,6 +512,10 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
 
     @property
     def grid(self) -> ITKGridDivision:
+        """The source lattice, holding this transform's current target points."""
+        if self._grid_targets_stale:
+            self._grid = _grid_on_current_targets(self._grid, self.TargetPoints)
+            self._grid_targets_stale = False
         return self._grid
 
     @property
@@ -527,6 +562,7 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
         self._FixedKDTree = None
         self._WarpedKDTree = None
         self._fixedtri = None
+        self._grid_targets_stale = False  # the control points were just packed from grid
         pass
 
     def ToITKString(self):
@@ -547,7 +583,8 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
 
         # ITK expects the image dimensions to be the actual dimensions of the image.  So if an image is 1024 pixels wide
         # then 1024 should be written to the file.
-        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {image_width:g} {image_height:g}")
+        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {_itk_image_size_string(image_width)}"
+                      f" {_itk_image_size_string(image_height)}")
         transform_string = ''.join(output)
 
         return transform_string
@@ -752,6 +789,7 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
 
     def OnFixedPointChanged(self):
         super(GridTransform, self).OnFixedPointChanged()
+        self._grid_targets_stale = True  # interactive edits skip ClearDataStructures
         # Lawson check before OnTransformChanged → ClearDataStructures nulls _fixedtri.
         kept_tri = _fixedtri_kept_across_clear(self)
         # Interactive-edit OnTransformChanged skips ClearDataStructures; still drop
@@ -781,6 +819,8 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
         super(GridTransform, self).ClearDataStructures()
         self._fixedtri = None
         self._FixedKDTree = None
+        self._WarpedKDTree = None  # Scale and ScaleWarped move the source lattice
+        self._grid_targets_stale = True
         self._ForwardInterpolator = None
         self._InverseInterpolator = None
 
@@ -788,6 +828,8 @@ class GridTransform(ITransformScaling, ITransformRelativeScaling, ITransformTran
 class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, ITransformTranslation,
                                  ITransformTargetRotation, ITargetSpaceControlPointEdit,
                                  IGridTransform, ITriangulatedTargetSpace, ControlPointBase_GPUComponent):
+    # True after anything may have moved the target points; the grid property then brings the grid's copy in step.
+    _grid_targets_stale: bool = True
 
     @property
     def type(self) -> TransformType:
@@ -795,6 +837,10 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
 
     @property
     def grid(self) -> ITKGridDivision:
+        """The source lattice, holding this transform's current target points."""
+        if self._grid_targets_stale:
+            self._grid = _grid_on_current_targets(self._grid, self.TargetPoints)
+            self._grid_targets_stale = False
         return self._grid
 
     @property
@@ -843,6 +889,7 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
         self._fixedtri = None
         self._scipy_forward_grid = False
         self._scipy_inverse_interp = False
+        self._grid_targets_stale = False  # the control points were just packed from grid
         pass
 
     def ToITKString(self):
@@ -860,7 +907,8 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
 
         # ITK expects the image dimensions to be the actual dimensions of the image.  So if an image is 1024 pixels wide
         # then 1024 should be written to the file.
-        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {image_width:g} {image_height:g}")
+        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {_itk_image_size_string(image_width)}"
+                      f" {_itk_image_size_string(image_height)}")
         transform_string = ''.join(output)
 
         return transform_string
@@ -1106,6 +1154,7 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
 
     def OnFixedPointChanged(self):
         super(GridTransform_GPUComponent, self).OnFixedPointChanged()
+        self._grid_targets_stale = True  # interactive edits skip ClearDataStructures
         # Lawson check before OnTransformChanged → ClearDataStructures nulls _fixedtri.
         kept_tri = _fixedtri_kept_across_clear(self)
         self._ForwardInterpolator = None
@@ -1133,6 +1182,8 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
         super(GridTransform_GPUComponent, self).ClearDataStructures()
         self._fixedtri = None
         self._FixedKDTree = None
+        self._WarpedKDTree = None  # Scale and ScaleWarped move the source lattice
+        self._grid_targets_stale = True
         self._ForwardInterpolator = None
         self._InverseInterpolator = None
 
@@ -1140,6 +1191,8 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
 class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransformTranslation,
                         ITransformTargetRotation, ITargetSpaceControlPointEdit,
                         IGridTransform, ControlPointBase_GPUComponent):
+    # True after anything may have moved the target points; the grid property then brings the grid's copy in step.
+    _grid_targets_stale: bool = True
 
     @property
     def type(self) -> TransformType:
@@ -1147,6 +1200,10 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
 
     @property
     def grid(self) -> ITKGridDivision:
+        """The source lattice, holding this transform's current target points."""
+        if self._grid_targets_stale:
+            self._grid = _grid_on_current_targets(self._grid, self.TargetPoints)
+            self._grid_targets_stale = False
         return self._grid
 
     @property
@@ -1192,6 +1249,7 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
         self._InverseInterpolator = None
         self._scipy_forward_grid = False
         self._scipy_inverse_interp = False
+        self._grid_targets_stale = False  # the control points were just packed from grid
         pass
 
     def ToITKString(self):
@@ -1209,7 +1267,8 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
 
         # ITK expects the image dimensions to be the actual dimensions of the image.  So if an image is 1024 pixels wide
         # then 1024 should be written to the file.
-        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {image_width:g} {image_height:g}")
+        output.append(f" fp 7 0 {YDim:d} {XDim:d} {left:g} {bottom:g} {_itk_image_size_string(image_width)}"
+                      f" {_itk_image_size_string(image_height)}")
         transform_string = ''.join(output)
 
         return transform_string
@@ -1386,6 +1445,7 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
 
     def OnFixedPointChanged(self):
         super(GridTransform_GPU, self).OnFixedPointChanged()
+        self._grid_targets_stale = True  # interactive edits skip ClearDataStructures
         try:
             from nornir_imageregistration import interactive_edit
             if interactive_edit.in_progress():
@@ -1408,3 +1468,4 @@ class GridTransform_GPU(ITransformScaling, ITransformRelativeScaling, ITransform
         super(GridTransform_GPU, self).ClearDataStructures()
         self._ForwardInterpolator = None
         self._InverseInterpolator = None
+        self._grid_targets_stale = True

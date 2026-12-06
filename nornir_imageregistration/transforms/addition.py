@@ -117,14 +117,13 @@ def _AddRigidTransforms(BToC_Unaltered_Transform: ITransform,
                 source_rotation_center=AToB_mapped_Transform.source_space_center_of_rotation)
         return _compose_rigid_via_point_fit(BToC_Unaltered_Transform, AToB_mapped_Transform)
     elif isinstance(BToC_Unaltered_Transform, nornir_imageregistration.transforms.IGridTransform):
+        # Reuse the grid's source lattice (ideally it would be the lattice of the image the rigid transform moves);
+        # rebuilding it from a scaled, fractional source_shape would move it.
         old_grid = BToC_Unaltered_Transform.grid
-        new_grid = nornir_imageregistration.ITKGridDivision(source_shape=old_grid.source_shape,
-                                                            # Ideally this shape is the shape of the image the rigid transform is transforming
-                                                            cell_size=old_grid.cell_size,
-                                                            grid_dims=old_grid.grid_dims)
-        AToB_target_points = AToB_mapped_Transform.Transform(new_grid.SourcePoints)
+        AToB_target_points = AToB_mapped_Transform.Transform(old_grid.SourcePoints)
         AToC_target_points = BToC_Unaltered_Transform.Transform(AToB_target_points)
-        new_grid.TargetPoints = AToC_target_points
+        new_grid: nornir_imageregistration.ITKGridDivision = old_grid.WithTargetPoints(  # type: ignore[assignment]
+            AToC_target_points)
         return nornir_imageregistration.transforms.GridWithRBFFallback(new_grid)
     elif isinstance(BToC_Unaltered_Transform, nornir_imageregistration.transforms.IControlPoints):
         AToC_source_points = AToB_mapped_Transform.InverseTransform(BToC_Unaltered_Transform.SourcePoints)  # type: ignore[attr-defined]
@@ -141,11 +140,9 @@ def _AddGridTransforms(BToC_Unaltered_Transform: ITransform,
     mappedControlPoints = AToB_mapped_Transform.TargetPoints  # type: ignore[attr-defined]
     txMappedControlPoints = BToC_Unaltered_Transform.Transform(mappedControlPoints)
 
-    old_grid = AToB_mapped_Transform.grid
-    new_grid = nornir_imageregistration.ITKGridDivision(source_shape=old_grid.source_shape,
-                                                        cell_size=old_grid.cell_size,
-                                                        grid_dims=old_grid.grid_dims)
-    new_grid.TargetPoints = txMappedControlPoints
+    # Same source lattice; rebuilding it from a scaled, fractional source_shape would move it.
+    new_grid: nornir_imageregistration.ITKGridDivision = AToB_mapped_Transform.grid.WithTargetPoints(  # type: ignore[assignment]
+        txMappedControlPoints)
     new_transform = nornir_imageregistration.transforms.GridWithRBFFallback(new_grid)
     return new_transform
 
