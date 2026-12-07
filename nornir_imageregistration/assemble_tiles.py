@@ -689,6 +689,22 @@ def TilesToImageThreaded(mosaic_tileset: nornir_imageregistration.MosaicTileset,
     return full_image, mask
 
 
+_SPAWN_BOOTSTRAP_ERROR_TEXT = 'bootstrapping phase'
+
+
+def _raise_if_missing_main_guard(e: RuntimeError) -> None:
+    """Re-raise multiprocessing's bootstrapping RuntimeError with a message naming the ``__main__`` guard.
+
+    Returns without raising for any other RuntimeError, so the caller re-raises it unchanged.
+    """
+    if _SPAWN_BOOTSTRAP_ERROR_TEXT not in str(e):
+        return
+    raise RuntimeError(
+        'Assembling more than one tile starts a process pool, and on spawn platforms (Windows, macOS) each worker '
+        're-imports the calling script. Put the script\'s top-level code under '
+        '`if __name__ == "__main__":` so the workers do not run it again.') from e
+
+
 def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
                          TargetRegion: nornir_imageregistration.Rectangle | List[float] | None = None,
                          target_space_scale: float | None = None,
@@ -700,6 +716,10 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
     :param float target_space_scale: Scalar for the target space coordinates.  Used to downsample or upsample the output image.  Changes the coordinates of the target space control points of the transform. 
     The source-space scale comes from ``mosaic_tileset.image_to_source_space_scale`` (the images' downsample
     factor, e.g. 4); when ``target_space_scale`` is None the output uses its inverse (e.g. 0.25).
+
+    The warps run in a process pool. On platforms that start processes by spawning (Windows, macOS) every worker
+    re-imports the calling script, so a script that calls this must put its top-level code under
+    ``if __name__ == "__main__":``; without it the workers fail with a RuntimeError about the bootstrapping phase.
     """
     timer = nornir_shared.tasktimer.TaskTimer()
 
@@ -770,8 +790,13 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
         pending.append((tile, task))
         next_work_item += 1
 
-    while next_work_item < len(work_items) and len(pending) < max_in_flight:
-        _submit_next()
+    try:
+        # The first add_task starts the process pool.
+        while next_work_item < len(work_items) and len(pending) < max_in_flight:
+            _submit_next()
+    except RuntimeError as e:
+        _raise_if_missing_main_guard(e)
+        raise
     timer.End('Task Queuing')
     logger.info('All warps queued, integrating results into final image')
 
