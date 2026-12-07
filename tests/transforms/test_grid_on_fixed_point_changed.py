@@ -16,6 +16,10 @@ from nornir_imageregistration.transforms.gridwithrbffallback import (
 )
 
 
+# The GPU components below upload to the device; skip them on hosts without one.
+_NEEDS_DEVICE = unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
+
+
 def _sample_grid_data() -> ITKGridDivision:
     """Small identity-like grid subdivision."""
     transform = nornir_imageregistration.transforms.Rigid(
@@ -39,6 +43,7 @@ def _sample_grid_transform() -> GridTransform_GPUComponent:
 class TestGridOnFixedPointChanged(unittest.TestCase):
     """UpdateTargetPointsByIndex during interactive edit must not raise."""
 
+    @_NEEDS_DEVICE
     def test_gpu_component_update_target_during_interactive_edit(self) -> None:
         grid = _sample_grid_transform()
         interactive_edit.begin()
@@ -59,6 +64,7 @@ class TestGridOnFixedPointChanged(unittest.TestCase):
         after = np.asarray(model.TargetPoints[0], dtype=np.float64)
         np.testing.assert_allclose(after, point, rtol=1e-5, atol=1e-4)
 
+    @_NEEDS_DEVICE
     def test_interactive_drag_skips_rbf_rebuild(self) -> None:
         """Mouse-move must update discrete TargetPoints without reconstructing RBF."""
         model = GridWithRBFFallback_GPUComponent(_sample_grid_data())
@@ -86,6 +92,7 @@ class TestGridOnFixedPointChanged(unittest.TestCase):
             atol=1e-4,
         )
 
+    @_NEEDS_DEVICE
     def test_translate_fixed_defers_rbf(self) -> None:
         """Spacebar register uses TranslateFixed; it must not rebuild RBF inline."""
         model = GridWithRBFFallback_GPUComponent(_sample_grid_data())
@@ -94,6 +101,7 @@ class TestGridOnFixedPointChanged(unittest.TestCase):
         self.assertTrue(model._continuous_stale)
         self.assertIs(model._continuous_transform, continuous_before)
 
+    @_NEEDS_DEVICE
     def test_rotate_target_points_defers_rbf_gpu(self) -> None:
         """Interactive rotation must match TranslateFixed and defer RBF rebuild (#120)."""
         model = GridWithRBFFallback_GPUComponent(_sample_grid_data())

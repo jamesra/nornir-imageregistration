@@ -74,4 +74,6 @@ testpaths = ["tests"]
 # in exactly the runs that need it.
 markers = [
     "slow: measured to need far longer than a routine-verification budget; deselect with -m \"not slow\". See tests/test_SliceToSliceBrute_budget.py and review #229.",
+    "gpu: needs a real CUDA device, not just an importable CuPy; deselect with -m \"not gpu\". See the umbrella pytest.ini.",
+    "needs_data: needs the external test-input corpus (TESTINPUTPATH); deselect with -m \"not needs_data\". See the umbrella pytest.ini.",
 ]

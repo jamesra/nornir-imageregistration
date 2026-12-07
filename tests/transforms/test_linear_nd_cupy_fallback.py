@@ -53,7 +53,8 @@ def _identity_triangulation_gpu() -> Triangulation_GPUComponent:
     return Triangulation_GPUComponent(IdentityTransformPoints)
 
 
-@pytest.mark.skipif(not nornir_imageregistration.HasCupy(), reason='CuPy required')
+@pytest.mark.gpu
+@pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
 class TestLinearNDCuPyFallback(unittest.TestCase):
     """Verify SciPy Qhull fallback when cupyx triangulation fails."""
 
@@ -261,7 +262,8 @@ class TestScipyQhullInverseFallback(unittest.TestCase):
         gy, gx = np.meshgrid(ys, xs, indexing='ij')
         return np.column_stack([gy.ravel(), gx.ravel()]).astype(np.float64)
 
-    @pytest.mark.skipif(not nornir_imageregistration.HasCupy(), reason='CuPy required')
+    @pytest.mark.gpu
+    @pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
     def test_gpu_inverse_returns_cupy_array(self) -> None:
         """The default (non-degenerate) GPU inverse keeps results on the device."""
         transform = _sample_grid_transform()
@@ -269,7 +271,8 @@ class TestScipyQhullInverseFallback(unittest.TestCase):
         result = transform.InverseTransform(cp.asarray(target_np[:3], dtype=np.float64))
         self.assertIsInstance(result, cp.ndarray)
 
-    @pytest.mark.skipif(not nornir_imageregistration.HasCupy(), reason='CuPy required')
+    @pytest.mark.gpu
+    @pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
     def test_control_points_exact(self) -> None:
         """SciPy Qhull fallback returns source values at grid control points (on-vertex case)."""
         cpu, target_np, source_np = self._build_interpolators()
@@ -282,7 +285,8 @@ class TestScipyQhullInverseFallback(unittest.TestCase):
             err_msg='Fallback interpolator does not return source values at control points',
         )
 
-    @pytest.mark.skipif(not nornir_imageregistration.HasCupy(), reason='CuPy required')
+    @pytest.mark.gpu
+    @pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
     def test_end_to_end_inverse_transform_uses_scipy_qhull(self) -> None:
         """Full InverseTransform matches the SciPy reference when cuLinearND is degenerate."""
         cpu, target_np, _ = self._build_interpolators()

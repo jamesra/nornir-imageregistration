@@ -7,7 +7,7 @@ import numpy as np
 import nornir_imageregistration
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), 'CuPy required')
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestEnsureArrayBackendPreservation(unittest.TestCase):
     """Neutral Ensure* helpers must not upgrade/downgrade based on global computation lib."""
 

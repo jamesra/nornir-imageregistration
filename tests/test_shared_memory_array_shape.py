@@ -51,12 +51,9 @@ class TestEveryShapeSpellingIsAccepted(unittest.TestCase):
 
     def test_a_cupy_array_is_accepted(self):
         """The empty-subroi caller passes a device array when the CuPy backend is active."""
-        try:
-            import cupy
-        except ImportError:
-            self.skipTest("cupy not installed")
-        if cupy.cuda.runtime.getDeviceCount() == 0:
+        if not nornir_imageregistration.HasCudaDevice():  # also False when CuPy is not installed
             self.skipTest("no CUDA device")
+        import cupy
         self._check(cupy.asarray(np.array([4, 5], dtype=np.int32)))
 
     def test_the_buffer_is_writable_and_holds_what_is_written(self):

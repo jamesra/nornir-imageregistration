@@ -299,8 +299,8 @@ class TestRefineShared(unittest.TestCase):
 
     def test_grid_refinement_uploads_images_once_under_cupy(self) -> None:
         """When CuPy is active, GridRefinement promotes full images to device once."""
-        if not nornir_imageregistration.HasCupy() or cp is None:
-            self.skipTest("CuPy unavailable")
+        if not nornir_imageregistration.HasCudaDevice() or cp is None:
+            self.skipTest("needs a CUDA device")
 
         previous = nornir_imageregistration.GetActiveComputationLib()
         try:

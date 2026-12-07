@@ -20,6 +20,11 @@ except ModuleNotFoundError:
 except ImportError:
     import nornir_imageregistration.cupy_thunk as cp
     import nornir_imageregistration.cupyx_thunk as cupyx
+except Exception:  # noqa: BLE001
+    # CuPy imports but no CUDA device answers (cudaErrorNoDevice / InsufficientDriver): this
+    # raised at import and stopped collection. Same fallback as test_local_distortion.py.
+    import nornir_imageregistration.cupy_thunk as cp
+    import nornir_imageregistration.cupyx_thunk as cupyx
 
 import scipy
 

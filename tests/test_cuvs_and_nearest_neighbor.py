@@ -138,7 +138,7 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
 class TestEnsureCupyFloat32Contiguity(unittest.TestCase):
     """`_ensure_cupy_float32` must pack strided control-point views for CuVS."""
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy required")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_strided_float32_view_is_packed(self):
         """`cp.asarray` is a no-op on a float32 view, so strides must be fixed here."""
         import cupy as cp
@@ -152,7 +152,7 @@ class TestEnsureCupyFloat32Contiguity(unittest.TestCase):
         self.assertTrue(bool(out.flags.c_contiguous))
         np.testing.assert_array_equal(_to_numpy(out), packed[:, 2:4])
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy required")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_host_and_contiguous_inputs_still_packed(self):
         import cupy as cp
 
@@ -165,7 +165,7 @@ class TestEnsureCupyFloat32Contiguity(unittest.TestCase):
             self.assertTrue(bool(out.flags.c_contiguous))
             np.testing.assert_allclose(_to_numpy(out), host.astype(np.float32))
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy required")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_single_point_vector_becomes_row(self):
         out = _ensure_cupy_float32(np.asarray([3.0, 4.0], dtype=np.float64))
         self.assertEqual(out.shape, (1, 2))

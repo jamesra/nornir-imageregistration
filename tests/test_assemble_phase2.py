@@ -28,8 +28,8 @@ class TestScaledTransformCache(unittest.TestCase):
             self.assertIs(first, second)
 
     def test_prefetch_default_on_for_cupy(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not available")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         env = os.environ.pop('NORNIR_ASSEMBLE_PREFETCH', None)
         try:

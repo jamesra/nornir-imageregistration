@@ -81,7 +81,7 @@ class TestBlobFilter(unittest.TestCase):
         self.assertIsInstance(out, np.ndarray)
         np.testing.assert_array_equal(out, expected)
 
-    @unittest.skipIf(not nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipIf(not nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_blob_filter_cupy_matches_numpy(self):
         import cupy as cp
 
@@ -111,7 +111,7 @@ class TestBlobFilter(unittest.TestCase):
         self.assertTrue(diag_cp.used_numpy_fallback)
         np.testing.assert_allclose(cp.asnumpy(out_cp), out_np, atol=1.0, rtol=0.0)
 
-    @unittest.skipIf(not nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipIf(not nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_blob_filter_cupy_large_masked_image(self):
         import cupy as cp
 

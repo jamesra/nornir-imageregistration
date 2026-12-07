@@ -35,8 +35,11 @@ from nornir_imageregistration.transforms.one_way_rbftransform import (
 
 cp = pytest.importorskip('cupy')
 
-pytestmark = pytest.mark.skipif(
-    cp.cuda.runtime.getDeviceCount() == 0, reason='requires a CUDA device')
+# HasCudaDevice catches the runtime error a driverless host raises; calling getDeviceCount
+# here directly stopped collection of the whole session (cudaErrorInsufficientDriver).
+pytestmark = [pytest.mark.gpu,
+              pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(),
+                                 reason='requires a CUDA device')]
 
 GRID = np.array([[0.0, 0.0], [0.0, 100.0], [100.0, 0.0], [100.0, 100.0],
                  [50.0, 50.0], [0.0, 50.0], [50.0, 0.0]])
