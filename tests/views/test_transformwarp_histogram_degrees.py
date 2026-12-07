@@ -42,3 +42,13 @@ def test_warp_histogram_in_degrees_keeps_counts_and_bins() -> None:
     # Every vertex's angle delta, in degrees, falls in the same bin as its radian value did.
     for radians in (np.max(a) for a in view.angle_delta):
         assert degrees.MapIntensityToBin(float(np.degrees(radians))) == h.MapIntensityToBin(float(radians))
+
+
+def test_warp_histogram_has_120_bins_over_0_to_pi_over_12() -> None:
+    """The bins cover 0..15 degrees, 1/8 degree each; as integer bins they were one radian wider (0..72 degrees)."""
+    h = _warped_view().GenerateWarpHistogram()
+    assert not h.IntegerValues
+    assert h.NumBins == 120
+    assert h.BinWidth == pytest.approx(np.pi / 12.0 / 120)
+    assert h.BinValue(119, fraction=1.0) == pytest.approx(np.pi / 12.0)
+    assert np.degrees(h.BinWidth) == pytest.approx(0.125)

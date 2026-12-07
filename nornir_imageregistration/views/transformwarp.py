@@ -148,7 +148,9 @@ class TransformWarpView:
         maxVal = numpy.pi / 12.0  # Maximum angle change is 15 degrees (radians here)
         numbins = 120  # A bin every 1/8 degree
 
-        h = nornir_shared.histogram.Histogram.Init(0, maxVal, numbins)
+        # Angles are continuous: as an integer histogram each bin was one unit (radian) wider, and the 120 bins
+        # covered 0..72 degrees. IntegerValues=False in a saved file marks the corrected bins.
+        h = nornir_shared.histogram.Histogram.Init(0, maxVal, numbins, integerValues=False)
         h.Add(measurement)  # type: ignore[arg-type]
         return h
 
