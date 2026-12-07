@@ -458,6 +458,7 @@ def TilesToImage(mosaic_tileset: nornir_imageregistration.MosaicTileset,
         for prefetch_index in range(min(_PREFETCH_DEPTH, len(work_items))):
             _schedule_prefetch(prefetch_index)
 
+    failures: list[tuple[str, str]] = []
     try:
         with _scaled_transform_cache_scope():
             for work_index, (tile, regionToRender) in enumerate(work_items):
@@ -479,6 +480,7 @@ def TilesToImage(mosaic_tileset: nornir_imageregistration.MosaicTileset,
                     prettyoutput.LogErr('Convert task failed: ' + str(transformedImageData))
                     if transformedImageData.errormsg is not None:
                         prettyoutput.LogErr(transformedImageData.errormsg)
+                    failures.append((str(tile.ImagePath), str(transformedImageData.errormsg)))
                     continue
 
                 CompositeOffset = (
@@ -494,6 +496,9 @@ def TilesToImage(mosaic_tileset: nornir_imageregistration.MosaicTileset,
     finally:
         if prefetch_executor is not None:
             prefetch_executor.shutdown(wait=True)
+
+    if failures:
+        raise nornir_imageregistration.AssembleTileError(failures)
 
     if isinstance(fullImage, np.memmap):
         xp = np
@@ -521,20 +526,23 @@ def _composite_transformed_tile_onto_canvas(
         transformedImageData: nornir_imageregistration.transformed_image_data.ITransformedImageData,
         fullImage: NDArray,
         fullImageZbuffer: NDArray,
-        scaled_targetRect: nornir_imageregistration.Rectangle) -> None:
-    """Composite one warped tile into the output accumulation buffers."""
+        scaled_targetRect: nornir_imageregistration.Rectangle) -> str | None:
+    """Composite one warped tile into the output accumulation buffers.
+
+    :return: None when the tile was composited, else why it could not be (the caller fails the assembly).
+    """
     if transformedImageData.errormsg is not None:
         prettyoutput.LogErr('Convert task failed: ' + str(transformedImageData))
         prettyoutput.LogErr(transformedImageData.errormsg)
-        return
+        return transformedImageData.errormsg
     try:
         transformed_image = transformedImageData.image
         transformed_distance = transformedImageData.centerDistanceImage
-    except ValueError:
+    except ValueError as e:
         prettyoutput.LogErr('Convert task failed: ' + str(transformedImageData))
         if transformedImageData.errormsg is not None:
             prettyoutput.LogErr(transformedImageData.errormsg)
-        return
+        return str(e)
 
     composite_offset = (
         transformedImageData.rendered_target_space_origin * transformedImageData.target_space_scale
@@ -544,6 +552,7 @@ def _composite_transformed_tile_onto_canvas(
     CompositeImageWithZBuffer(fullImage, fullImageZbuffer,
                               transformed_image, transformed_distance,
                               composite_offset)
+    return None
 
 
 def _transform_tile_worker(
@@ -623,28 +632,35 @@ def TilesToImageThreaded(mosaic_tileset: nornir_imageregistration.MosaicTileset,
             # tiles alive at once behind a slow first tile on an 8-worker pool.
             # Keeping roughly one queued warp per worker still saturates the pool.
             max_in_flight = _TRANSFORM_WORKERS * 2
-            pending: Deque[Future] = deque()
+            pending: Deque[tuple[nornir_imageregistration.tile.Tile, Future]] = deque()
             next_work_item = 0
+            failures: list[tuple[str, str]] = []
 
             def _submit_next() -> None:
                 nonlocal next_work_item
                 tile, region = work_items[next_work_item]
-                pending.append(transform_executor.submit(
-                    _transform_tile_worker, tile, region, target_space_scale))
+                pending.append((tile, transform_executor.submit(
+                    _transform_tile_worker, tile, region, target_space_scale)))
                 next_work_item += 1
 
             while next_work_item < len(work_items) and len(pending) < max_in_flight:
                 _submit_next()
 
             while pending:
-                transformed_image_data = pending.popleft().result()
+                submitted_tile, future = pending.popleft()
+                transformed_image_data = future.result()
                 if next_work_item < len(work_items):
                     _submit_next()
                 with _composite_lock:
-                    _composite_transformed_tile_onto_canvas(
+                    failure = _composite_transformed_tile_onto_canvas(
                         transformed_image_data, full_image, full_image_zbuffer, scaled_target_rect)
+                if failure is not None:
+                    failures.append((str(submitted_tile.ImagePath), failure))
                 transformed_image_data.Clear()
                 del transformed_image_data
+
+    if failures:
+        raise nornir_imageregistration.AssembleTileError(failures)
 
     if isinstance(full_image, np.memmap):
         xp = np
@@ -743,7 +759,7 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
             distanceImage=None,
             target_space_scale=target_space_scale, TargetRegion=regionToRender,
             SingleThreadedInvoke=False)
-        pending.append(task)
+        pending.append((tile, task))
         next_work_item += 1
 
     while next_work_item < len(work_items) and len(pending) < max_in_flight:
@@ -753,17 +769,23 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
 
     # Composite in submission order so z-buffer ties match serial TilesToImage
     # (completion-order drain previously made seam pixels order-dependent; #241).
+    failures: list[tuple[str, str]] = []
     while pending:
-        task = pending.popleft()
+        submitted_tile, task = pending.popleft()
         transformed_image_data = task.wait_return()
         if next_work_item < len(work_items):
             _submit_next()
-        __AddTransformedTileTaskToComposite(
+        failure = __AddTransformedTileTaskToComposite(
             task, transformed_image_data, fullImage, fullImageZbuffer, scaled_targetRect)
-        transformed_image_data.Clear()
+        if failure is not None:
+            failures.append((str(submitted_tile.ImagePath), failure))
+        if transformed_image_data is not None:
+            transformed_image_data.Clear()
         del transformed_image_data
 
     timer.End('Task Execution')
+    if failures:
+        raise nornir_imageregistration.AssembleTileError(failures)
     logger.info('Final image complete, building mask')
 
     mask = np.less(fullImageZbuffer, __MaxZBufferValue(fullImageZbuffer.dtype))
@@ -787,20 +809,25 @@ def __AddTransformedTileTaskToComposite(task,
                                         transformedImageData: nornir_imageregistration.transformed_image_data_temp_files.TransformedImageDataViaTempFile,
                                         fullImage: NDArray,
                                         fullImageZBuffer: NDArray,
-                                        scaled_target_rect: nornir_imageregistration.Rectangle | None = None):
+                                        scaled_target_rect: nornir_imageregistration.Rectangle | None = None) -> str | None:
+    """Composite one worker's warped tile into the output buffers.
+
+    :return: None when the tile was composited or could not be placed on the canvas (logged), else why the tile
+        could not be read or warped (the caller fails the assembly).
+    """
     if transformedImageData is None:
         # logger = logging.getLogger('TilesToImageParallel')
         prettyoutput.LogErr('Convert task failed: ' + str(transformedImageData))
-        return
+        return 'the warp task returned no result'
 
     try:
         transformed_image = transformedImageData.image
         transformed_distance = transformedImageData.centerDistanceImage
-    except ValueError:
+    except ValueError as e:
         prettyoutput.LogErr('Convert task failed: ' + str(transformedImageData))
         if transformedImageData.errormsg is not None:
             prettyoutput.LogErr(transformedImageData.errormsg)
-        return fullImage, fullImageZBuffer
+        return str(e)
 
     # The output buffer (fullImage/fullImageZBuffer) is always numpy. CuPy tile
     # results must be moved back to host before compositing.
@@ -878,9 +905,10 @@ get_space_scale: Optional pre-calculated scalar to apply to the transforms targe
     try:
         # warpedImage = nornir_imageregistration.ImageParamToImageArray(tile.Image, dtype=np.float32)
         source_image = tile.Image
-    except IOError:
+    except IOError as e:
+        # Keep the OS error: a tile that exists can fail to read (ENOMEM, EIO), and "does not exist" misled.
         return nornir_imageregistration.transformed_image_data.TransformedImageDataError(
-            error_msg=f'Tile does not exist {tile.ImagePath}')
+            error_msg=f'Unable to read tile {tile.ImagePath}: {e}')
     except ValueError as ve:
         return nornir_imageregistration.transformed_image_data.TransformedImageDataError(error_msg=f'{ve}')
 

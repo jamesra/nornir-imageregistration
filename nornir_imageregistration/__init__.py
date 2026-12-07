@@ -117,7 +117,7 @@ import nornir_imageregistration.nornir_image_types as nornir_image_types
 from nornir_imageregistration.nornir_image_types import *
 
 from . import exceptions
-from .exceptions import MissingTilesetInputError
+from .exceptions import AssembleTileError, MissingTilesetInputError
 
 
 def GetComputationModule() -> types.ModuleType:
