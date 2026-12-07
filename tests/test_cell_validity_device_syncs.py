@@ -31,7 +31,7 @@ try:
 except (ModuleNotFoundError, ImportError):
     cp = None
 
-_HAS_CUPY = nornir_imageregistration.HasCupy() and cp is not None
+_HAS_CUPY = nornir_imageregistration.HasCudaDevice() and cp is not None
 
 
 def _cells() -> dict[str, np.ndarray]:

@@ -152,7 +152,7 @@ class TestConvertImagesInDictPyramidCpu(_TileDir):
         self.assertEqual(kwargs[tif[srcs[0]]], {'bpp': 8})
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
 class TestConvertImagesInDictGpuContrast(_TileDir):
     """GPU convert paths apply the same contrast rules as the CPU reference."""
 

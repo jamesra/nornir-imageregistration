@@ -80,7 +80,7 @@ class TestAssembleGpuThreaded(unittest.TestCase):
         self.assertIsNotNone(img_p)
         self._compare_images(img_s, img_p, "CPU serial and parallel outputs differ")
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_serial_and_parallel_cupy_no_deadlock(self):
         """GPU parallel path completes without deadlock."""
         img_s, mask_s, img_p, mask_p = self._run_both_paths(
@@ -89,7 +89,7 @@ class TestAssembleGpuThreaded(unittest.TestCase):
         self.assertIsNotNone(img_s)
         self.assertIsNotNone(img_p)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_serial_and_parallel_cupy_pixel_identical(self):
         """GPU serial and parallel paths produce the same output (interior pixels)."""
         img_s, mask_s, img_p, mask_p = self._run_both_paths(
@@ -97,7 +97,7 @@ class TestAssembleGpuThreaded(unittest.TestCase):
         )
         self._compare_images(img_s, img_p, "GPU serial and parallel outputs differ")
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_cupy_parallel_consistent_with_numpy_serial(self):
         """GPU parallel output is close (within bilinear rounding) to CPU serial output.
 

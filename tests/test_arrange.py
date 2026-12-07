@@ -735,7 +735,7 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
         self.RPC2_0989_Mosaic_CPU()
 
     def test_RPC2_0989_Mosaic_GPU(self):
-        if nornir_imageregistration.HasCupy():
+        if nornir_imageregistration.HasCudaDevice():
             nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
             self.RPC2_0989_Mosaic_CPU()
 

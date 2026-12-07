@@ -64,7 +64,7 @@ class test_smart_blur(ImageBlurBase):
         finally:
             nornir_imageregistration.SetActiveComputationLib(prev)
 
-    @unittest.skipIf(not nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipIf(not nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_smartblur_cupy(self):
         import cupy as cp
 

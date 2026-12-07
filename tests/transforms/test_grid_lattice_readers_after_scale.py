@@ -38,12 +38,19 @@ from nornir_imageregistration.transforms.utils import (
     _control_points_from_blended_targets,
 )
 
-GRID_CLASSES = [GridTransform, GridTransform_GPUComponent, GridTransform_GPU, GridWithRBFFallback,
-                GridWithRBFFallback_GPUComponent]
+# The GPU classes pack their control points on the device; skip them on hosts without one.
+_NEEDS_DEVICE = pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
+GRID_CLASSES = [GridTransform,
+                pytest.param(GridTransform_GPUComponent, marks=_NEEDS_DEVICE),
+                pytest.param(GridTransform_GPU, marks=_NEEDS_DEVICE),
+                GridWithRBFFallback,
+                pytest.param(GridWithRBFFallback_GPUComponent, marks=_NEEDS_DEVICE)]
 # Classes snapshot_transform_for_preview can rebuild (GridTransform_GPU has no NearestSourcePoint and is not
 # previewed, but its grid must still follow its targets).
-TARGET_EDIT_CLASSES = [GridTransform, GridTransform_GPUComponent, GridWithRBFFallback,
-                       GridWithRBFFallback_GPUComponent]
+TARGET_EDIT_CLASSES = [GridTransform,
+                       pytest.param(GridTransform_GPUComponent, marks=_NEEDS_DEVICE),
+                       GridWithRBFFallback,
+                       pytest.param(GridWithRBFFallback_GPUComponent, marks=_NEEDS_DEVICE)]
 
 # Inside the 201x301 lattice, so neither space falls back to the RBF.
 SOURCE_POINTS = np.array([[40.0, 60.0], [100.0, 150.0], [150.0, 230.0]])
@@ -130,7 +137,8 @@ def test_preview_snapshot_keeps_target_edit(grid_class) -> None:
 
 # Item 2: rebuilding on the same lattice keeps a non-integer scaled shape ----------------------------------------
 
-@pytest.mark.parametrize('grid_class', [GridWithRBFFallback, GridWithRBFFallback_GPUComponent],
+@pytest.mark.parametrize('grid_class', [GridWithRBFFallback,
+                                        pytest.param(GridWithRBFFallback_GPUComponent, marks=_NEEDS_DEVICE)],
                          ids=lambda c: c.__name__)
 def test_blended_targets_keep_scaled_lattice(grid_class) -> None:
     transform = grid_class(_grid())
@@ -187,6 +195,7 @@ def test_stos_text_of_unscaled_grid_has_integer_size() -> None:
 
 # Item 4: the host copy reports the same source shape as the CPU class -------------------------------------------
 
+@_NEEDS_DEVICE
 def test_host_copy_keeps_scaled_source_shape() -> None:
     gpu = GridWithRBFFallback_GPUComponent(_grid())
     cpu = GridWithRBFFallback(_grid())
@@ -213,16 +222,7 @@ def test_nearest_source_point_after_scale(grid_class, scale_method) -> None:
 
 # A host grid transform over a grid whose targets are on the device ----------------------------------------------
 
-def _cupy_device_available() -> bool:
-    try:
-        import cupy
-        cupy.cuda.runtime.getDeviceCount()
-        return True
-    except Exception:
-        return False
-
-
-@pytest.mark.skipif(not _cupy_device_available(), reason="needs CuPy with a GPU")
+@_NEEDS_DEVICE
 @pytest.mark.parametrize('change', ['Scale', 'ScaleFixed', 'TranslateFixed'])
 def test_host_grid_transform_with_device_grid_targets_saves_after_a_change(change) -> None:
     """GridTransform keeps host points while its grid's targets can stay on the device (AddTransforms under

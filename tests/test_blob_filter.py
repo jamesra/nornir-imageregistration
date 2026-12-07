@@ -64,7 +64,7 @@ class TestBlobFilter(unittest.TestCase):
         self.assertGreater(int(np.count_nonzero(invalid)), 0)
         self.assertGreater(diagnostics.masked_pixel_count, 0)
 
-    @unittest.skipIf(not nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipIf(not nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_gpu_median_prefilter_is_identical(self):
         """In a CuPy session the median prefilter runs on the GPU and returns exactly the scipy values."""
         from scipy import ndimage

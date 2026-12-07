@@ -56,7 +56,7 @@ try:
 except (ModuleNotFoundError, ImportError):
     HAVE_CUPY = False
 
-_needs_cupy = unittest.skipUnless(HAVE_CUPY, 'requires a CuPy build')
+_needs_cupy = unittest.skipUnless(HAVE_CUPY and nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 
 
 def _image(shape=(96, 96), seed=4):

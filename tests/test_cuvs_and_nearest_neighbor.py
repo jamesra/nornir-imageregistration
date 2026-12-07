@@ -78,8 +78,8 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
     """GPU pairwise cdist stays on device when CuVS is available (no size gate)."""
 
     @unittest.skipUnless(
-        nornir_imageregistration.HasCupy() and nornir_imageregistration.HasCuVS(),
-        "CuPy and CuVS required",
+        nornir_imageregistration.HasCudaDevice() and nornir_imageregistration.HasCuVS(),
+        "needs a CUDA device and CuVS",
     )
     def test_cupy_cdist_stays_on_device(self):
         import cupy as cp
@@ -96,8 +96,8 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
         )
 
     @unittest.skipUnless(
-        nornir_imageregistration.HasCupy() and nornir_imageregistration.HasCuVS(),
-        "CuPy and CuVS required",
+        nornir_imageregistration.HasCudaDevice() and nornir_imageregistration.HasCuVS(),
+        "needs a CUDA device and CuVS",
     )
     def test_cupy_cdist_mixed_float32_float64(self):
         import cupy as cp
@@ -110,8 +110,8 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
         np.testing.assert_allclose(_to_numpy(dist[1, 1]), np.sqrt(2.0), atol=1e-5)
 
     @unittest.skipUnless(
-        nornir_imageregistration.HasCupy() and nornir_imageregistration.HasCuVS(),
-        "CuPy and CuVS required",
+        nornir_imageregistration.HasCudaDevice() and nornir_imageregistration.HasCuVS(),
+        "needs a CUDA device and CuVS",
     )
     def test_cupy_cdist_strided_view_matches_contiguous(self):
         """CuVS must not interpret (N,4)[:, 2:4] SourcePoint views as packed rows."""
@@ -172,8 +172,8 @@ class TestEnsureCupyFloat32Contiguity(unittest.TestCase):
         self.assertTrue(bool(out.flags.c_contiguous))
 
     @unittest.skipUnless(
-        nornir_imageregistration.HasCupy() and nornir_imageregistration.HasCuVS(),
-        "CuPy and CuVS required",
+        nornir_imageregistration.HasCudaDevice() and nornir_imageregistration.HasCuVS(),
+        "needs a CUDA device and CuVS",
     )
     def test_strided_view_query_matches_contiguous_above_gate(self):
         """End-to-end: above the gate a (N,4)[:, 2:4] view must not read packed garbage."""

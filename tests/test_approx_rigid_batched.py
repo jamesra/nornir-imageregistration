@@ -54,8 +54,8 @@ class TestApproximateRigidBatched(unittest.TestCase):
     """Batched ring Transform should match per-point rigid fit at query centers."""
 
     def test_gpu_batch_factory_matches_scalar_construction(self) -> None:
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy is unavailable")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
         rng = np.random.default_rng(20260916)
         count = 257
         offsets = rng.normal(size=(count, 2))

@@ -186,8 +186,8 @@ class TestOverlapMaskOnDevice(unittest.TestCase):
 
     def test_device_mask_reuses_upload(self) -> None:
         """GetOverlapMaskOnDevice should upload each geometry to CuPy at most once."""
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not available")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         import cupy as cp
 
@@ -210,8 +210,8 @@ class TestOverlapMaskOnDevice(unittest.TestCase):
 
     def test_device_lru_evicts_oldest(self) -> None:
         """Byte-capped LRU should drop the oldest device entry while live refs stay valid."""
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not available")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         import os
         import cupy as cp

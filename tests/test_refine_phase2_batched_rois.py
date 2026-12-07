@@ -230,7 +230,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         self.assertNotIn((4, 0), aligned_keys)
         self.assertGreaterEqual(len(aligned_keys), 3)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_batched_records_copy_cupy_lattice_to_host_once(self) -> None:
         import cupy as cupy_mod
 
@@ -274,7 +274,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         self.assertIs(nornir_imageregistration.cp.get_array_module(botlefts), np)
         np.testing.assert_array_equal(botlefts, np.array([[12.0, 12.0], [28.0, 36.0]]))
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_alignment_roi_botlefts_and_batched_keep_cupy_target_points(self) -> None:
         import cupy as cupy_mod
         from nornir_imageregistration.local_distortion_correction import _alignment_roi_botlefts
@@ -301,7 +301,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         fixed_b, _moving_b, _mask_b = batched
         self.assertEqual(int(fixed_b.shape[0]), 2)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_populate_then_batched_roi_on_cupy_target_points(self) -> None:
         import cupy as cupy_mod
         from nornir_imageregistration.grid_subdivision import ITKGridDivision
@@ -346,7 +346,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         finally:
             nornir_imageregistration.SetActiveComputationLib(previous)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_batched_roi_numpy_images_stay_numpy_when_process_is_cupy(self) -> None:
         """Host STOS images must not be upgraded just because UsingCupy() is true."""
         import cupy as cupy_mod
@@ -378,7 +378,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         finally:
             nornir_imageregistration.SetActiveComputationLib(previous)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_batched_roi_cupy_images_stay_cupy_when_process_is_cupy(self) -> None:
         """Device STOS images stay on CuPy through batched ROI extract."""
         import cupy as cupy_mod
@@ -432,7 +432,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
         host = nornir_imageregistration.EnsureNumpyArray(
             _alignment_roi_botlefts(points, area))
         self.assertEqual(host.shape, (points.shape[0], 2))
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         import cupy as cupy_mod
         gpu = _alignment_roi_botlefts(cupy_mod.asarray(points), area)

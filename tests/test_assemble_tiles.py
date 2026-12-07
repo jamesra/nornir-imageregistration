@@ -536,7 +536,7 @@ class PMGTests(TestMosaicAssemble):
 
     def test_AssemblePMG_GPU(self):
         testName = "PMG1"
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -566,7 +566,7 @@ class PMGTests(TestMosaicAssemble):
         self.AssembleMosaic(MosaicFile1, tilesDir, 'CreateAssembleOneMosaicType')
 
     def test_AssemblePMG_OneMosaic_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
 
@@ -612,7 +612,7 @@ class IDOCTests(TestMosaicAssemble):
         self.CreateAssembleEachMosaic(mosaicFiles, tilesDir)
 
     def test_AssembleIDOC_DS1_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
@@ -621,7 +621,7 @@ class IDOCTests(TestMosaicAssemble):
         self.CreateAssembleEachMosaic(mosaicFiles, tilesDir)
 
     def test_AssembleIDOC_DS4_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
@@ -652,7 +652,7 @@ class IDOCTests(TestMosaicAssemble):
         self.AssembleMosaic(MosaicFile1, tilesDir, 'CreateAssembleOneMosaicType')
 
     def test_AssembleIDOC_OneMosaic_DS1_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
@@ -676,7 +676,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleOptimizedTilesIDoc_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -720,7 +720,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleAndTransformTileIDoc_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -785,7 +785,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleOptimizedTileIDoc_DS1_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         downsamplePath = '001'
@@ -821,8 +821,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
     """CPU parallel assemble must not crash when CuPy is installed but NumPy is active."""
 
     def test_numpy_parallel_after_cuda_init(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         nornir_imageregistration.TryInitCupyContext()
@@ -836,8 +836,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
         self.assertIsNotNone(mask)
 
     def test_uses_multiprocess_pool_when_cupy_installed_and_numpy_active(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.numpy)
 
@@ -850,8 +850,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
                 mock_mp.assert_called()
 
     def test_fork_pool_worker_forces_numpy_backend(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         with mock.patch.object(
@@ -864,8 +864,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
             'cupy')
 
     def test_does_not_mutate_cuda_visible_devices(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         os.environ['CUDA_VISIBLE_DEVICES'] = '0'
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.numpy)
@@ -875,8 +875,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
         self.assertNotIn('NORNIR_SAVED_CUDA_VISIBLE_DEVICES', os.environ)
 
     def test_nornir_computational_library_tracks_effective_backend(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         env_key = nornir_imageregistration.computational_lib.NORNIR_COMPUTATIONAL_LIBRARY_ENV
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)

@@ -103,7 +103,7 @@ class TestCalculateDeviation(unittest.TestCase):
         self.assertLess(float(z), 0.0)
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy required")
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
 class TestCalculateDeviationCupy(unittest.TestCase):
     def setUp(self) -> None:
         import cupy as cp

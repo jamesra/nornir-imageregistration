@@ -448,8 +448,8 @@ class TestRefineShared(unittest.TestCase):
 
     def test_grid_refinement_cupy_processing_false_keeps_numpy_under_cupy(self) -> None:
         """Explicit cupy_processing=False must not upload even when UsingCupy()."""
-        if not nornir_imageregistration.HasCupy() or cp is None:
-            self.skipTest("CuPy unavailable")
+        if not nornir_imageregistration.HasCudaDevice() or cp is None:
+            self.skipTest("needs a CUDA device")
 
         previous = nornir_imageregistration.GetActiveComputationLib()
         try:

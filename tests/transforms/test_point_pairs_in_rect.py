@@ -93,7 +93,7 @@ class TestGridPointPairsInRect(unittest.TestCase):
         transform = GridTransform(self.grids[grid_index])
         self._check_matches_legacy(transform, grid_index, corners, nudges, use_source)
 
-    @unittest.skipUnless(nir.HasCupy(), 'CuPy required')
+    @unittest.skipUnless(nir.HasCudaDevice(), 'needs a CUDA device')
     @settings(deadline=None, max_examples=40)
     @given(grid_index=st.integers(0, len(_GRID_OFFSETS) - 1),
            corners=st.tuples(st.integers(0, 10_000), st.integers(0, 10_000)),
@@ -165,7 +165,7 @@ class TestSelectPointPairsInRect(unittest.TestCase):
         vec_ms = (time.perf_counter() - t0) / 30 * 1000
         self.assertLess(vec_ms * 20, legacy_ms, msg=f'legacy={legacy_ms:.2f}ms vec={vec_ms:.2f}ms')
 
-    @unittest.skipUnless(nir.HasCupy(), 'CuPy required')
+    @unittest.skipUnless(nir.HasCudaDevice(), 'needs a CUDA device')
     def test_cupy_pairs_stay_on_device(self):
         import cupy as cp
 

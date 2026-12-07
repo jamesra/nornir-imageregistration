@@ -5,6 +5,7 @@ import unittest
 
 import numpy as np
 
+import nornir_imageregistration
 from nornir_imageregistration.batched_phase_correlation import batched_find_peak
 from nornir_imageregistration.peak_uniqueness import (
     DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS,
@@ -109,12 +110,9 @@ class TestFindPeakPeakRatio(unittest.TestCase):
         self.assertEqual(peaks_np.shape, (2, 2))
         self.assertTrue(np.all(np.asarray(weights_np) > 0))
 
-        try:
-            import cupy as cp
-        except ImportError:
+        if not nornir_imageregistration.HasCudaDevice():
             return
-        if not hasattr(cp, 'cuda'):
-            return
+        import cupy as cp
         peaks_cp, weights_cp, _ = batched_find_peak(
             cp.asarray(stack), overlap_mask=cp.asarray(mask))
         np.testing.assert_allclose(

@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 import nornir_imageregistration
-from nornir_imageregistration import HasCupy
+from nornir_imageregistration import HasCudaDevice
 from nornir_imageregistration.grid_subdivision import ITKGridDivision
 from nornir_imageregistration.transforms.converters import ConvertTransformToGridTransform
 from nornir_imageregistration.transforms.gridtransform import (
@@ -59,7 +59,7 @@ class TestGridBackendPacking(unittest.TestCase):
         self.assertIsInstance(cpu, GridWithRBFFallback)
         self.assertIs(nornir_imageregistration.cp.get_array_module(cpu.TargetPoints), np)
 
-    @unittest.skipUnless(HasCupy(), "requires CuPy")
+    @unittest.skipUnless(HasCudaDevice(), "needs a CUDA device")
     def test_populate_keeps_cupy_transform_output(self) -> None:
         import cupy as cupy_mod
 
@@ -71,7 +71,8 @@ class TestGridBackendPacking(unittest.TestCase):
         self.assertTrue(isinstance(grid.TargetPoints, cupy_mod.ndarray))
 
     @unittest.skipUnless(
-        HasCupy() and cuLinearNDInterpolator is not None, "requires cupyx LinearNDInterpolator")
+        HasCudaDevice() and cuLinearNDInterpolator is not None,
+        "needs a CUDA device and cupyx LinearNDInterpolator")
     def test_prefer_gpu_packs_on_device(self) -> None:
         import cupy as cupy_mod
 
@@ -92,7 +93,7 @@ class TestGridBackendPacking(unittest.TestCase):
         finally:
             nornir_imageregistration.SetActiveComputationLib(previous)
 
-    @unittest.skipUnless(HasCupy(), "requires CuPy")
+    @unittest.skipUnless(HasCudaDevice(), "needs a CUDA device")
     def test_gpu_component_centroids_and_rotate_on_device(self) -> None:
         import cupy as cupy_mod
 

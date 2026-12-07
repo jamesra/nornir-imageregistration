@@ -5,11 +5,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import nornir_imageregistration
 from nornir_imageregistration.image_stats import (
     ApproximateHistogramOfArray,
     HistogramOfArray,
     even_histogram_stride,
 )
+
+# The CuPy cases upload to the device; skip them on hosts without one.
+_NEEDS_DEVICE = pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
 
 
 def test_histogram_of_array_even_num_samples() -> None:
@@ -23,6 +27,7 @@ def test_histogram_of_array_even_num_samples() -> None:
     assert 900 <= hist.NumSamples <= 1100
 
 
+@_NEEDS_DEVICE
 def test_histogram_of_array_cupy_with_num_samples() -> None:
     """CuPy inputs with num_samples no longer fail via device index into NumPy."""
     cupy = pytest.importorskip('cupy')
@@ -52,6 +57,7 @@ def test_approximate_histogram_of_array_empty() -> None:
     assert ApproximateHistogramOfArray(np.zeros((0, 0), dtype=np.uint8)) is None
 
 
+@_NEEDS_DEVICE
 def test_approximate_histogram_of_array_cupy() -> None:
     cupy = pytest.importorskip('cupy')
     image = cupy.arange(256, dtype=cupy.uint8).reshape(16, 16)

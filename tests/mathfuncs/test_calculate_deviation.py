@@ -69,7 +69,7 @@ class TestCalculateDeviationNumpy(unittest.TestCase):
         np.testing.assert_allclose(result[-1, 1], 0.0, atol=1e-4)
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy required")
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
 class TestCalculateDeviationCupy(unittest.TestCase):
     """CuPy inputs follow the same numeric curve as NumPy."""
 

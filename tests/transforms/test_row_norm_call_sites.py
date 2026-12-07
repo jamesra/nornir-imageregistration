@@ -68,7 +68,7 @@ class TestArrayDistanceMatchesTheRowNorm(unittest.TestCase):
         self.assertEqual(expected.dtype, actual.dtype)
         self.assertTrue(np.array_equal(expected, actual))
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     @settings(deadline=None, max_examples=50)
     @given(points=st.one_of(_point_rows(np.float64, 64), _point_rows(np.float32, 32)))
     def test_cupy(self, points: np.ndarray) -> None:

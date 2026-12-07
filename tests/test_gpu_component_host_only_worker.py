@@ -33,6 +33,8 @@ def _grid():
     return grid
 
 
+# Building the GPU component packs its control points on the device.
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestHostOnlyWorker(unittest.TestCase):
 
     def setUp(self) -> None:

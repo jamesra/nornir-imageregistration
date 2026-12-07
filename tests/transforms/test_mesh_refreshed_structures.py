@@ -10,7 +10,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import nornir_imageregistration
-from nornir_imageregistration import HasCupy, interactive_edit
+from nornir_imageregistration import HasCudaDevice, interactive_edit
 from nornir_imageregistration.transforms.meshwithrbffallback import (
     MeshWithRBFFallback,
     MeshWithRBFFallback_GPUComponent,
@@ -105,7 +105,7 @@ class TestMeshRefreshedStructures(unittest.TestCase):
         self.assertEqual(copies_after_first, 1)
         self.assertEqual(mesh._host_target_copy_count, 1)
 
-    @unittest.skipUnless(HasCupy(), "requires CuPy")
+    @unittest.skipUnless(HasCudaDevice(), "needs a CUDA device")
     def test_gpu_discrete_forward_reuses_host_target_snapshot(self) -> None:
         import scipy.spatial
 
@@ -137,7 +137,7 @@ class TestMeshRefreshedStructures(unittest.TestCase):
         self.assertEqual(copies_after_first, 1)
         self.assertEqual(mesh._host_target_copy_count, 1)
 
-    @unittest.skipUnless(HasCupy(), "requires CuPy")
+    @unittest.skipUnless(HasCudaDevice(), "needs a CUDA device")
     def test_gpu_build_fans_host_structures_to_thread_pool(self) -> None:
         """#192: host Delaunay work must overlap GPU RBF solves via the pool."""
         from unittest.mock import MagicMock

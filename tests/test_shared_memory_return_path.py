@@ -62,7 +62,7 @@ class TestReturnSharedMemoryWarp(unittest.TestCase):
             attached.close()
             nornir_imageregistration.unlink_shared_memory(meta)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), 'CuPy required')
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
     def test_cupy_warp_into_shared_memory_does_not_raise(self) -> None:
         import cupy as cp
 

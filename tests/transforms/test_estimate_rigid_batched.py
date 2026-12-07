@@ -95,7 +95,7 @@ class TestEstimateRigidBatched(unittest.TestCase):
         err = np.max(np.abs(np.asarray(bt.Transform(source)) - np.asarray(st_t.Transform(source))))
         self.assertLess(float(err), 1e-5)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_scalar_cupy_stays_on_device_and_matches_numpy(self) -> None:
         import cupy as cupy_mod
 
@@ -124,7 +124,7 @@ class TestEstimateRigidBatched(unittest.TestCase):
         self.assertAlmostEqual(device.scale, host.scale, places=10)
         self.assertLess(_angle_diff(device.angle, host.angle), 1e-9)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_translation_only_cupy_stays_on_device(self) -> None:
         import cupy as cupy_mod
 

@@ -24,8 +24,13 @@ from nornir_imageregistration.transforms.gridwithrbffallback import (
     GridWithRBFFallback_GPUComponent,
 )
 
-GRID_CLASSES = [GridTransform, GridTransform_GPUComponent, GridTransform_GPU, GridWithRBFFallback,
-                GridWithRBFFallback_GPUComponent]
+# The GPU classes pack their control points on the device; skip them on hosts without one.
+_NEEDS_DEVICE = pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
+GRID_CLASSES = [GridTransform,
+                pytest.param(GridTransform_GPUComponent, marks=_NEEDS_DEVICE),
+                pytest.param(GridTransform_GPU, marks=_NEEDS_DEVICE),
+                GridWithRBFFallback,
+                pytest.param(GridWithRBFFallback_GPUComponent, marks=_NEEDS_DEVICE)]
 
 # Source points well inside the 200x300 lattice, so neither space falls back to the RBF.
 SOURCE_POINTS = np.array([[40.0, 60.0], [100.0, 150.0], [150.0, 230.0]])
@@ -71,6 +76,7 @@ def test_scale_warped(grid_class) -> None:
     _check(grid_class(_grid()), mutated, lambda p: p * 0.5, lambda p: p)
 
 
+@_NEEDS_DEVICE
 def test_scaled_grid_warps_image_like_unscaled_grid() -> None:
     """End to end: a grid scaled by 2 warps a 2x image to 2x the unscaled warp.
 

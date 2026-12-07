@@ -210,7 +210,7 @@ class TestLogPolarAngleConvention(setup_imagetest.ImageTestBase):
                     nornir_imageregistration.ComputationLib.numpy,
                 )
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_synthetic_angle_sweep_cupy(self) -> None:
         """CuPy path should match NumPy log-polar angle recovery on synthetic data."""
         for angle in (0.0, 45.0, 90.0, 132.0):
@@ -221,7 +221,7 @@ class TestLogPolarAngleConvention(setup_imagetest.ImageTestBase):
                     nornir_imageregistration.ComputationLib.cupy,
                 )
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_logpolar_host_boundary_accepts_mixed_cupy_numpy(self) -> None:
         """skimage host pull must not call .get() on a NumPy target when source is CuPy.
 
@@ -296,7 +296,7 @@ class TestLogPolarAngleConvention(setup_imagetest.ImageTestBase):
             tolerance=1.0,
             msg="690->691 log-polar (pipeline flip check) vs StosBrute16",
         )
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_idoc_690_691_cupy_matches_reference(self) -> None:
         """GPU log-polar path should match StosBrute16 for 690 mapped into 691 control."""
         paths = _idoc_section016_paths(os.environ.get("TESTOUTPUTPATH"))
@@ -427,8 +427,8 @@ class TestLogPolarAngleConvention(setup_imagetest.ImageTestBase):
         # recorded a past result, not intended behaviour: since b5e6476 (#259, soft log-polar seeds
         # refined by ScoreOneAngle) both settings find the same angle. The gate here is backend parity.
 
-        if nornir_imageregistration.HasCupy():
-            pyre_cp = _run(nornir_imageregistration.ComputationLib.cupy, pyre_settings)
+        if nornir_imageregistration.HasCudaDevice():
+            pyre_cp =_run(nornir_imageregistration.ComputationLib.cupy, pyre_settings)
             self._assert_angle_near(
                 float(pyre_cp.angle),
                 float(pyre_np.angle),
@@ -454,7 +454,7 @@ class TestLogPolarAngleConvention(setup_imagetest.ImageTestBase):
             )
             self.assertIsNone(stos_brute.get_last_hybrid_fallback_stats())
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_hybrid_fallback_cupy_runs_on_device(self) -> None:
         """Weak-pair gate: CuPy LogPolar engages hybrid fallback and returns a finite result.
 

@@ -55,7 +55,7 @@ class TestGpuTransformDefault(unittest.TestCase):
             self.assertIsNone(ldc._device_inverse_interpolator(_jittered_mesh(), np))
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), 'CuPy not available')
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestDeviceExactSampler(unittest.TestCase):
 
     def setUp(self) -> None:

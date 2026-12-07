@@ -203,7 +203,7 @@ class TestStosBrute(setup_imagetest.ImageTestBase):
                                     FlipUD=False)
 
     def testStosBrute_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.RunBasicBruteAlignment(self.FixedImagePath, self.WarpedImagePath, SingleThread=True, FlipUD=False)
@@ -225,7 +225,7 @@ class TestStosBrute(setup_imagetest.ImageTestBase):
                                     FlipUD=True)
 
     def testStosBruteWithFlip_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -320,7 +320,7 @@ class TestStosBruteWithMask(setup_imagetest.ImageTestBase):
         self.CheckStosObj(savedstosObj, '17-18_brute_WithMask.stos', self.FixedImageMaskPath, self.WarpedImageMaskPath)
 
     def testStosBruteWithMask_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -405,7 +405,7 @@ class TestStosBruteWithMask(setup_imagetest.ImageTestBase):
         self.runStosBruteScaleMismatchWithMask()
 
     def testStosBruteScaleMismatchWithMask_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.runStosBruteScaleMismatchWithMask()
@@ -508,7 +508,7 @@ class TestStosBruteWithMask(setup_imagetest.ImageTestBase):
         self.runStosBruteExecuteWithMask()
 
     def testStosBruteExecuteWithMask_GPU(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -577,7 +577,7 @@ class TestStosBruteToSameImage(setup_imagetest.ImageTestBase):
 
     def testSameTEMImageFast_GPU(self):
         '''Make sure the same image aligns to itself with peak (0,0) and angle 0'''
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -618,7 +618,7 @@ class TestStosBruteToSameImage(setup_imagetest.ImageTestBase):
 
     def testSameTEMImage_GPU(self):
         '''Make sure the same image aligns to itself with peak (0,0) and angle 0'''
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)

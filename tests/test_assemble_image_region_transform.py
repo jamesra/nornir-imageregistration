@@ -25,7 +25,7 @@ class TestAssembleImageRegionTranslateOnly(setup_imagetest.ImageTestBase):
         self.write_to_target_image_coord_generation_translate_only()
 
     def test_write_to_target_image_coord_generation_gpu(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
@@ -62,7 +62,7 @@ class TestAssembleImageRegionTranslateOnly(setup_imagetest.ImageTestBase):
         self.write_to_source_image_coord_generation()
 
     def test_write_to_source_image_coord_generation_gpu(self):
-        if not nornir_imageregistration.HasCupy():
+        if not nornir_imageregistration.HasCudaDevice():
             return
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)

@@ -90,7 +90,7 @@ class TestUseGpuScoringOverride(unittest.TestCase):
         for call in rigid.call_args_list:
             self.assertIs(call.kwargs["use_gpu"], False)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_find_best_angle_gpu_skips_shared_memory(self) -> None:
         """Multi-angle GPU scoring must keep live device arrays, not POSIX shm."""
         import cupy as cupy_mod
@@ -134,7 +134,7 @@ class TestUseGpuScoringOverride(unittest.TestCase):
         self.assertIsInstance(kwargs["target_original"], cupy_mod.ndarray)
         self.assertIsInstance(kwargs["source_original"], cupy_mod.ndarray)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "requires CuPy")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_find_best_angle_gpu_two_angles_scores_on_device(self) -> None:
         rng = np.random.default_rng(0)
         source = rng.random((32, 32)).astype(np.float32)

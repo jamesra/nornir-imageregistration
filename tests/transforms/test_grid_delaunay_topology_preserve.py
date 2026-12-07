@@ -50,7 +50,7 @@ class TestDelaunayTopologyCertificate(unittest.TestCase):
         self.assertFalse(delaunay_topology_still_valid(moved, tri.simplices, tri.neighbors))
 
 
-@pytest.mark.skipif(not nornir_imageregistration.HasCupy(), reason='CuPy required')
+@pytest.mark.skipif(not nornir_imageregistration.HasCudaDevice(), reason='needs a CUDA device')
 class TestGridInverseTopologyPreserve(unittest.TestCase):
     """Spacebar-sized TargetPoints edits should not re-enter cupyx Delaunay."""
 

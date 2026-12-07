@@ -55,7 +55,7 @@ class TestLinearPercentileCurve(unittest.TestCase):
         actual = linear_percentile_curve(data, percentiles)
         np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_cupy_matches_numpy(self) -> None:
         assert cp is not None
         rng = np.random.default_rng(3)

@@ -8,7 +8,7 @@ from unittest import mock
 import numpy as np
 
 import nornir_imageregistration
-from nornir_imageregistration.computational_lib import HasCupy
+from nornir_imageregistration.computational_lib import HasCudaDevice
 from nornir_imageregistration.local_distortion_correction import RefineTransform
 from nornir_imageregistration.refine_shared.progress import (
     RefineGridProgressReporter,
@@ -134,7 +134,7 @@ class TestPassTransformPreview(unittest.TestCase):
         self.assertIn("updating view", label)
         self.assertIsNot(preview, original)
 
-    @unittest.skipUnless(HasCupy(), "requires CuPy")
+    @unittest.skipUnless(HasCudaDevice(), "needs a CUDA device")
     def test_snapshot_cupy_mesh_is_host_cpu_mesh(self) -> None:
         """GUI preview must not keep worker-thread CuPy control points."""
         import cupy as cupy_mod

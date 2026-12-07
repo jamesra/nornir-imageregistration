@@ -9,6 +9,7 @@ import numpy as np
 from hypothesis import example, given, settings
 from hypothesis.extra.numpy import arrays
 
+import nornir_imageregistration
 from nornir_imageregistration.transforms.controlpointbase import (
     ControlPointBase,
     ControlPointBase_GPUComponent,
@@ -25,12 +26,10 @@ except ImportError:
 
 
 def _maybe_cupy():
-    try:
-        import cupy as cp
-    except ImportError:
+    """Return the cupy module when a CUDA device answers, else None (the caller skips)."""
+    if not nornir_imageregistration.HasCudaDevice():
         return None
-    if getattr(cp, "__name__", "") == "nornir_imageregistration.cupy_thunk":
-        return None
+    import cupy as cp
     return cp
 
 
@@ -59,7 +58,7 @@ class TestGroupControlPointIndicesByPosition(unittest.TestCase):
     def test_group_accepts_cupy_arrays(self) -> None:
         cp = _maybe_cupy()
         if cp is None:
-            self.skipTest("CuPy not available")
+            self.skipTest("needs a CUDA device")
         points = cp.asarray(
             [
                 [0.0, 0.0],
@@ -74,7 +73,7 @@ class TestGroupControlPointIndicesByPosition(unittest.TestCase):
     def test_numpy_and_cupy_groups_match(self) -> None:
         cp = _maybe_cupy()
         if cp is None:
-            self.skipTest("CuPy not available")
+            self.skipTest("needs a CUDA device")
         host = np.array(
             [
                 [10.0, 20.0],
@@ -112,7 +111,7 @@ class TestControlPointsHaveDuplicatePositions(unittest.TestCase):
     def test_cupy_matches_numpy(self) -> None:
         cp = _maybe_cupy()
         if cp is None:
-            self.skipTest("CuPy not available")
+            self.skipTest("needs a CUDA device")
         unique = np.array([[0.0, 0.0], [1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
         dups = np.array([[0.0, 0.0], [1.0, 2.0], [0.0001, 0.0001]], dtype=np.float32)
         self.assertEqual(

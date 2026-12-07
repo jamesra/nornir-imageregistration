@@ -263,7 +263,7 @@ class TestReusedFftMatchesFresh(unittest.TestCase):
         self.assertAlmostEqual(with_cache.weight, without_cache.weight, places=5)
 
 
-@unittest.skipUnless(_HAS_CUPY, 'CuPy not available')
+@unittest.skipUnless(_HAS_CUPY and nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestFixedSizeCupyParity(unittest.TestCase):
     """Fixed-size path on CuPy matches NumPy on peak offset."""
 
@@ -307,7 +307,7 @@ class TestFixedSizeCupyParity(unittest.TestCase):
         self.assertLessEqual(abs(peak_np[1] - peak_cp[1]), 1.0)
 
 
-@unittest.skipUnless(_HAS_CUPY, 'CuPy not available')
+@unittest.skipUnless(_HAS_CUPY and nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestMixedBackendPhaseCorrelation(unittest.TestCase):
     """NumPy source + CuPy target must not call cupy.fft on a host array."""
 

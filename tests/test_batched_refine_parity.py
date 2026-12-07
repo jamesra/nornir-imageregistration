@@ -22,8 +22,8 @@ class TestBatchedRefineParity(unittest.TestCase):
     def test_cpu_batched_vs_gpu_batched_parity(self) -> None:
         """CPU batched and GPU batched refine must match within working-res tolerance."""
         require_grid_refine_input_section_fixture()
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy unavailable; GPU batched leg cannot run")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device; GPU batched leg cannot run")
 
         env = dict(os.environ)
         env.setdefault("NORNIR_HEADLESS", "1")

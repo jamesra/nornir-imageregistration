@@ -83,8 +83,8 @@ class TestHostStrings(unittest.TestCase):
                 self.assertEqual(factory.TransformToIRToolsString(transform), _legacy_mesh_string(transform))
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy() and cuLinearNDInterpolator is not None,
-                     'requires CuPy with cupyx LinearNDInterpolator')
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice() and cuLinearNDInterpolator is not None,
+                     'needs a CUDA device and cupyx LinearNDInterpolator')
 class TestGpuStrings(unittest.TestCase):
 
     def setUp(self) -> None:

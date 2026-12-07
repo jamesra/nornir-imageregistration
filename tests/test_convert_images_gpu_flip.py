@@ -18,7 +18,7 @@ except (ImportError, ModuleNotFoundError):
     from . import setup_imagetest
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
 class TestConvertImagesInDictGpuFlip(setup_imagetest.ImageTestBase):
     """GPU convert with Flip/Flop must match CPU and keep VRAM near the batch budget."""
 

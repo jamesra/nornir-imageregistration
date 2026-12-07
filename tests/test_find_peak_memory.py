@@ -84,7 +84,7 @@ class TestFindPeakMemory(unittest.TestCase):
         expected_snr = float(np.max(work)) / reference_mean
         self.assertAlmostEqual(result.peak_strength, expected_snr, places=5)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_cupy_parity_with_numpy(self) -> None:
         image_np, mask_np = _synthetic_peak(np, in_mask_zeros=True, out_of_mask_high=True)
         image_cp = cp.asarray(image_np)
@@ -98,7 +98,7 @@ class TestFindPeakMemory(unittest.TestCase):
         self.assertIsInstance(image_cp, cp.ndarray)
         self.assertIsInstance(image_np, np.ndarray)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_cupy_parity_device_sort_threshold(self) -> None:
         """512² exceeds _DEVICE_SORT_MIN_SAMPLES; cutoff/offset must still match NumPy."""
         rng = np.random.default_rng(2)
@@ -112,7 +112,7 @@ class TestFindPeakMemory(unittest.TestCase):
         self.assertAlmostEqual(result_np.scaled_offset[1], result_cp.scaled_offset[1], places=3)
         self.assertAlmostEqual(result_np.cutoff_value, result_cp.cutoff_value, places=4)
 
-    @unittest.skipUnless(nornir_imageregistration.HasCupy(), "CuPy not available")
+    @unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
     def test_linear_percentile_curve_matches_numpy(self) -> None:
         from nornir_imageregistration.mathfuncs import linear_percentile_curve
 
