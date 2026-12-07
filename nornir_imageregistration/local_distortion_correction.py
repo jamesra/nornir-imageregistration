@@ -151,6 +151,10 @@ AlignmentRecordKey = tuple[int, int]
 ROI_RIGID = 'rigid'
 ROI_EXACT = 'exact'
 
+#: Seed for the noise generator at the start of every RefineStosFile pair, so a pair's result
+#: does not depend on what ran before it in the process.
+REFINE_PAIR_RANDOM_SEED: int = int(nornir_imageregistration.DEFAULT_RANDOM_DATA_SEED)
+
 
 _PHASE_TIMER = get_phase_timer()
 
@@ -3592,6 +3596,12 @@ def RefineStosFile(InputStos: str | nornir_imageregistration.StosFile,
 
     for k, v in kwargs.items():
         prettyoutput.Log(f"\tUnused parameter to RefineStosFile: {k}:{v}\n")
+
+    # Noise fills (masked pixels, out-of-bounds cell padding) draw from one generator per
+    # process. Unseeded here, a pair's result depended on what ran earlier in the process
+    # (earlier pairs, earlier pipeline stages): byte-different .stos files for the same input
+    # (Docs RC 2026-12-06). Mirrors STOS_BRUTE_PAIR_SEED in buildmanager's stos_brute_pairs.
+    nornir_imageregistration.seed_random_data(REFINE_PAIR_RANDOM_SEED)
 
     stos_parent_dir = os.path.dirname(OutputStosPath)
     stos_stem = os.path.splitext(os.path.basename(OutputStosPath))[0]
