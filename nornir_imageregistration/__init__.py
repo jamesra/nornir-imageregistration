@@ -40,6 +40,7 @@ from nornir_imageregistration.computational_lib import (
     GetActiveComputationLib,
     HasCupy,
     HasCuVS,
+    HasCudaDevice,
     SetActiveComputationLib,
     TryInitCupyContext,
     UsingCupy,

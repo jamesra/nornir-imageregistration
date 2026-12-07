@@ -2,6 +2,7 @@ __all__ = [
     'ComputationLib',
     'HasCupy',
     'HasCuVS',
+    'HasCudaDevice',
     'UsingCupy',
     'GetActiveComputationLib',
     'SetActiveComputationLib',
@@ -182,6 +183,16 @@ class ComputationLib(Enum):
 _has_cupy = False  # type: bool
 _has_cuvs = False  # type: bool
 _cupy_runtime_probed = False  # type: bool
+_cupy_runtime_ok = False  # type: bool  # result of the one ``_probe_cupy_runtime`` run
+
+# True while CuPy is the active backend only because it imported (nothing requested a
+# backend). The first backend query then checks that a CUDA device answers; see
+# ``_verify_default_cupy``.
+_default_cupy_unverified = False  # type: bool
+
+# Cached answer of ``HasCudaDevice``: device count (None until asked) and a log-friendly detail.
+_cuda_device_count = None  # type: int | None
+_cuda_device_probe_result = ''  # type: str
 
 # If we are in a child process, we use numpy, GPU processing currently runs on a single process
 _active_lib = None if multiprocessing.parent_process() is None else ComputationLib.numpy # type: ComputationLib | None
@@ -200,6 +211,7 @@ _ensure_cuda_toolkit_env()
 try:
     import cupy as cp
     _has_cupy = True
+    _default_cupy_unverified = _active_lib is None
     _active_lib = ComputationLib.cupy if _active_lib is None else _active_lib
     # cupyx.scipy.spatial.distance.cdist checks the same imports (cuvs.distance.pairwise_distance
     # or legacy pylibraft.distance). Neighbors-only cuvs (e.g. brute_force) is not enough.
@@ -249,10 +261,13 @@ def _probe_cupy_runtime() -> bool:
     Deferred until CuPy is explicitly selected so fork-based CPU pools do not
     inherit a parent CUDA context initialized at import time.
     """
-    global _active_lib, _cupy_runtime_probed, _cuda_runtime_preloaded, _pathfinder_canary_patched
+    global _active_lib, _cupy_runtime_probed, _cupy_runtime_ok, _cuda_runtime_preloaded, _pathfinder_canary_patched
 
     if _cupy_runtime_probed:
-        return _active_lib == ComputationLib.cupy
+        # A failed probe stays failed: a second CuPy request must not switch to CuPy.
+        if not _cupy_runtime_ok:
+            _active_lib = ComputationLib.numpy
+        return _cupy_runtime_ok and _active_lib == ComputationLib.cupy
 
     _cupy_runtime_probed = True
     if not _has_cupy or cp is None:
@@ -271,6 +286,7 @@ def _probe_cupy_runtime() -> bool:
                 x = cp.ones((2, 2), dtype=cp.float32)
                 if float(x.sum()) < 1.0:
                     raise RuntimeError("CuPy probe array sum unexpected")
+            _cupy_runtime_ok = True
             return True
         except Exception as exc:
             last_exc = exc
@@ -284,6 +300,49 @@ def _probe_cupy_runtime() -> bool:
     return False
 
 
+def _verify_default_cupy() -> None:
+    """Keep the import-time default of CuPy only if a CUDA device answers.
+
+    Runs once, on the first backend query, when CuPy imported and nothing requested a
+    backend (no ``NORNIR_COMPUTATIONAL_LIBRARY``, no ``SetActiveComputationLib``). It is
+    deferred past import so importing the package never initializes CUDA. Without a
+    device (no driver, ``CUDA_VISIBLE_DEVICES=-1``) the process falls back to NumPy with
+    one warning. An explicit CuPy request skips this check, so there a missing device
+    still fails on first use.
+    """
+    global _active_lib, _default_cupy_unverified
+    _default_cupy_unverified = False
+    if _active_lib != ComputationLib.cupy or HasCudaDevice():
+        return
+    _active_lib = ComputationLib.numpy
+    _logger.warning(
+        "CuPy is installed but no CUDA device answered (%s); using the NumPy backend. "
+        "Set NORNIR_COMPUTATIONAL_LIBRARY=numpy to skip this check.", _cuda_device_probe_result)
+
+
+def HasCudaDevice() -> bool:
+    """Return True if CuPy imports and the CUDA runtime reports at least one device.
+
+    ``HasCupy`` only says the package imports; in a container without a GPU driver, or
+    with ``CUDA_VISIBLE_DEVICES=-1``, CuPy imports but every CUDA call fails. This asks
+    ``cudaGetDeviceCount`` once per process and caches the answer. That initializes the
+    CUDA driver, so never call it from a forked pool worker. Use it as a test skip guard
+    for code that needs a real device.
+    """
+    global _cuda_device_count, _cuda_device_probe_result
+    if _cuda_device_count is None:
+        _cuda_device_count = 0
+        if cp is None:
+            _cuda_device_probe_result = "CuPy not importable"
+        else:
+            try:
+                _cuda_device_count = int(cp.cuda.runtime.getDeviceCount())
+                _cuda_device_probe_result = f"{_cuda_device_count} CUDA devices"
+            except (RuntimeError, ImportError, OSError) as exc:  # CUDARuntimeError is a RuntimeError
+                _cuda_device_probe_result = f"{type(exc).__name__}: {exc}"
+    return _cuda_device_count > 0
+
+
 def ConfigureForkPoolWorker() -> None:
     """Force NumPy backend in fork-based pool workers.
 
@@ -294,10 +353,11 @@ def ConfigureForkPoolWorker() -> None:
     Does not modify ``NORNIR_COMPUTATIONAL_LIBRARY`` (the build's requested
     backend); marks the worker with ``NORNIR_POOL_WORKER=1`` instead.
     """
-    global _active_lib
+    global _active_lib, _default_cupy_unverified
     if multiprocessing.parent_process() is None:
         return
     _active_lib = ComputationLib.numpy
+    _default_cupy_unverified = False
     os.environ[NORNIR_POOL_WORKER_ENV] = '1'
 
 
@@ -327,6 +387,8 @@ def UsingCupy() -> bool:
 
     :return: True when active lib is cupy, False when numpy.
     """
+    if _default_cupy_unverified:
+        _verify_default_cupy()
     return _active_lib == ComputationLib.cupy
 
 def TryInitCupyContext() -> bool:
@@ -369,7 +431,9 @@ def SetActiveComputationLib(lib: ComputationLib, *, allow_in_child: bool = False
     :raises RuntimeError: If cupy is requested from a child process without
         ``allow_in_child``, or from a forked child.
     """
-    global _active_lib, _cupy_runtime_probed, _cupy_child_opt_in
+    global _active_lib, _cupy_runtime_probed, _cupy_child_opt_in, _default_cupy_unverified
+
+    _default_cupy_unverified = False  # an explicit choice replaces the import-time default
 
     if lib == ComputationLib.cupy and not _has_cupy:
         raise ModuleNotFoundError("Cupy is not available")
@@ -414,5 +478,6 @@ def GetActiveComputationLib() -> ComputationLib:
 
     :return: ComputationLib.numpy or ComputationLib.cupy.
     """
-    global _active_lib
+    if _default_cupy_unverified:
+        _verify_default_cupy()
     return _active_lib # type: ignore
