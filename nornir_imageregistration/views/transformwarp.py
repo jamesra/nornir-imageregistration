@@ -152,6 +152,18 @@ class TransformWarpView:
         h.Add(measurement)  # type: ignore[arg-type]
         return h
 
+    @staticmethod
+    def WarpHistogramInDegrees(h: nornir_shared.histogram.Histogram) -> nornir_shared.histogram.Histogram:
+        """Return a copy of a GenerateWarpHistogram result with its bin positions in degrees, for plotting.
+
+        GenerateWarpHistogram bins in radians, and the warpHistogram_*.xml files already written store those
+        radian bins, so the data stays in radians; only the plot axis is drawn in degrees, the unit of the
+        warp map's colour bar and of -MaxAngle. The counts and the bin boundaries are unchanged.
+        """
+        return nornir_shared.histogram.Histogram.FromArray(list(h.Bins), float(numpy.degrees(h.MinValue)),
+                                                           float(numpy.degrees(h.BinWidth)),
+                                                           integerValues=h.IntegerValues)
+
 
 class StosTransformWarpView(TransformWarpView):
 
