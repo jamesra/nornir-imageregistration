@@ -3,6 +3,7 @@ Created on Mar 12, 2013
 
 @author: u0490822
 '''
+import pytest
 import os
 import subprocess
 import sys
@@ -16,6 +17,8 @@ import nornir_shared.plot as plot
 import nornir_pools as pools
 from nornir_imageregistration import im_histogram_parser, image_stats
 import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class ImageStatsBase(setup_imagetest.ImageTestBase):

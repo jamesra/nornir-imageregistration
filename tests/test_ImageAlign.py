@@ -3,6 +3,7 @@ Created on Mar 25, 2013
 
 @author: u0490822
 '''
+import pytest
 import unittest
 import os
 
@@ -15,6 +16,8 @@ try:
     import setup_imagetest
 except (ImportError, ModuleNotFoundError):
     from . import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class TestImageAlign(setup_imagetest.ImageTestBase):

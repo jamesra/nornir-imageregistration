@@ -11,6 +11,7 @@ from typing import AnyStr
 from unittest import mock
 
 import numpy as np
+import pytest
 
 try:
     import cupy as cp
@@ -516,6 +517,7 @@ class TestMosaicAssemble(setup_imagetest.TransformTestBase):
         print("All done")
 
 
+@pytest.mark.needs_data
 class PMGTests(TestMosaicAssemble):
 
     @property
@@ -588,6 +590,7 @@ class PMGTests(TestMosaicAssemble):
         self.AssembleMosaic(MosaicFile1, tilesDir, 'CreateAssembleOneMosaicType')
 
 
+@pytest.mark.needs_data
 class IDOCTests(TestMosaicAssemble):
 
     @property

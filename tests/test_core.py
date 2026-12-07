@@ -3,6 +3,7 @@ Created on Mar 25, 2013
 
 @author: u0490822
 '''
+import pytest
 import unittest
 import os
 import math
@@ -228,6 +229,7 @@ class TestCore(setup_imagetest.ImageTestBase):
                                                                title="The bottom left quadrant is a gradient.  The remainder is random noise.",
                                                                PassFail=True))
 
+    @pytest.mark.needs_data
     def testImageToTiles(self):
         self.FixedImagePath = os.path.join(self.ImportedDataPath,
                                            "0017_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8.png")
@@ -238,6 +240,7 @@ class TestCore(setup_imagetest.ImageTestBase):
             nornir_imageregistration.ShowGrayscale(list(tiles.values()), "Expecting 512 wide x 256 tall tiles",
                                                    PassFail=True))
 
+    @pytest.mark.needs_data
     def testReplaceImageExtramaWithNoise(self):
 
         self.FixedImagePath = os.path.join(self.ImportedDataPath, "0226_mosaic_32.png")
@@ -257,6 +260,7 @@ class TestCore(setup_imagetest.ImageTestBase):
                                                                title="Image should have extrema values removed, but not small regions saturated cells.\nTop mask should mark all extrema.  Bottom mask should remove small extrema regions.",
                                                                PassFail=True))
 
+    @pytest.mark.needs_data
     def testReplaceImageExtramaWithNoiseSmall(self):
 
         self.FixedImagePath = os.path.join(self.ImportedDataPath,
@@ -292,6 +296,7 @@ class TestCore(setup_imagetest.ImageTestBase):
                                                                title="Image should have extrema values removed, but not small regions saturated cells.\nTop mask should mark all extrema.  Bottom mask should remove small extrema regions.",
                                                                PassFail=True))
 
+    @pytest.mark.needs_data
     def testRandomNoiseMask(self):
 
         self.FixedImagePath = os.path.join(self.ImportedDataPath,
@@ -316,6 +321,7 @@ class TestCore(setup_imagetest.ImageTestBase):
                             "Masked off pixel should not be the same as input image value after the test")
         self.assertEqual(updatedImage[256][256], image[256][256], "Unmasked pixel should equal input image")
 
+    @pytest.mark.needs_data
     def testRandomNoiseMask2(self):
         WarpedImagePath = os.path.join(self.ImportedDataPath,
                                        "0017_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8.png")

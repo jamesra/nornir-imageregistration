@@ -47,6 +47,22 @@ def input_nornir_join(*relative: str) -> str:
     return str(input_nornir_data_root().joinpath(*relative))
 
 
+def _has_entries(path: str) -> bool:
+    """True if directory *path* holds at least one entry."""
+    with os.scandir(path) as entries:
+        return any(True for _ in entries)
+
+
+def _corpus_is_empty(root: str) -> bool:
+    """True if *root* holds nothing but empty directories (an unmounted or unstaged corpus).
+
+    CI's A-class job and an empty container mount both look like this: the folder, or its
+    ``Images``/``Transforms`` skeleton, exists with no data in it.
+    """
+    with os.scandir(root) as entries:
+        return all(entry.is_dir() and not _has_entries(entry.path) for entry in entries)
+
+
 class TestBase(unittest.TestCase, ABC):
 
     @staticmethod
@@ -60,13 +76,27 @@ class TestBase(unittest.TestCase, ABC):
 
     @property
     def TestInputPath(self) -> str:
-        if 'TESTINPUTPATH' in os.environ:
-            TestInputDir = os.environ["TESTINPUTPATH"]
-            self.assertTrue(os.path.exists(TestInputDir),
-                            "Test input directory specified by TESTINPUTPATH environment variable does not exist")
-            return TestInputDir
-        else:
-            raise EnvironmentError("TESTINPUTPATH environment variable should specfify input data directory")
+        """Root of the external test corpus; skips the test when TESTINPUTPATH is unset or missing."""
+        TestInputDir = os.environ.get("TESTINPUTPATH")
+        if not TestInputDir:
+            self.skipTest("needs_data: TESTINPUTPATH is not set (external test corpus, see TEST_DATA_SETUP.md)")
+        if not os.path.isdir(TestInputDir):
+            self.skipTest(f"needs_data: TESTINPUTPATH directory {TestInputDir} does not exist")
+        if _corpus_is_empty(TestInputDir):
+            self.skipTest(f"needs_data: TESTINPUTPATH {TestInputDir} holds no test data")
+        return TestInputDir
+
+    def RequireInputData(self, path: str) -> str:
+        """Return *path*, or skip the test when that corpus directory is missing or empty.
+
+        Tests reading the external corpus failed with unrelated assertions ("False is not
+        true") when it was absent; a skip names the missing input instead. Only the corpus
+        folder is checked: a corpus that is present but lacks a file this test needs still
+        fails, since that is a broken fixture rather than a missing corpus.
+        """
+        if not os.path.isdir(path) or not _has_entries(path):
+            self.skipTest(f"needs_data: test input {path} is missing or empty (TESTINPUTPATH corpus)")
+        return path
 
     @property
     def TestOutputPath(self) -> str:
@@ -140,6 +170,11 @@ class TestBase(unittest.TestCase, ABC):
 
 class ImageTestBase(TestBase):
 
+    @property
+    def ImportedDataPath(self) -> str:
+        """``TESTINPUTPATH/Images``; skips the test when that corpus folder is missing or empty."""
+        return self.RequireInputData(os.path.join(self.TestInputPath, "Images"))
+
     def GetImagePath(self, ImageFilename) -> str:
         return os.path.join(self.ImportedDataPath, ImageFilename)
 
@@ -148,8 +183,6 @@ class ImageTestBase(TestBase):
         return os.path.join(super(ImageTestBase, self).TestOutputPath, self.id().split('.')[-1])
 
     def setUp(self):
-        self.ImportedDataPath = os.path.join(self.TestInputPath, "Images")
-
         super(ImageTestBase, self).setUp()
 
 
@@ -162,7 +195,13 @@ class TransformTestBase(TestBase):
 
     @property
     def TestInputDataPath(self) -> str:
-        return os.path.join(self.TestInputPath, 'Transforms', self.TestName)
+        """``TESTINPUTPATH/Transforms/<TestName>``; skips the test when missing or empty."""
+        return self.RequireInputData(os.path.join(self.TestInputPath, 'Transforms', self.TestName))
+
+    @property
+    def ImportedDataPath(self) -> str:
+        """``TESTINPUTPATH/Transforms/mosaics``; skips the test when missing or empty."""
+        return self.RequireInputData(os.path.join(self.TestInputPath, "Transforms", "mosaics"))
 
     @property
     def TestOutputPath(self) -> str:
@@ -200,8 +239,6 @@ class TransformTestBase(TestBase):
         return os.path.join(self.ImportedDataPath, self.TestName, "Leveled", "TilePyramid", downsamplePath)
 
     def setUp(self):
-        self.ImportedDataPath = os.path.join(self.TestInputPath, "Transforms", "mosaics")
-
         if not os.path.exists(self.TestOutputPath):
             if six.PY3:
                 os.makedirs(self.TestOutputPath, exist_ok=True)

@@ -1,3 +1,4 @@
+import pytest
 import os
 import unittest
 
@@ -12,6 +13,7 @@ from nornir_imageregistration.views.alignment_records import *
 import nornir_imageregistration
 
 
+@pytest.mark.needs_data
 class Test(setup_imagetest.TestBase):
 
     def _npz_under_testinput(self, *relative: str) -> str:

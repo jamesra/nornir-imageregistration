@@ -1,3 +1,4 @@
+import pytest
 import math
 import numpy.testing as npt
 import nornir_imageregistration
@@ -5,6 +6,9 @@ import nornir_imageregistration.assemble_tiles as at
 from nornir_imageregistration.mosaic import Mosaic
 from nornir_imageregistration.distance import CreateDistanceImage, CreateDistanceImageBruteForce
 import test_assemble_tiles
+
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class BasicTests(test_assemble_tiles.TestMosaicAssemble):

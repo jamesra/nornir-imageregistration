@@ -23,6 +23,7 @@ Rotated 90 Degrees::
 
 
 '''
+import pytest
 import os
 import unittest
 
@@ -316,6 +317,7 @@ class TestAlignmentRecord(unittest.TestCase):
         TransformCheck(self, transform, source.reshape(1, 2), expected.reshape(1, 2))
 
 
+@pytest.mark.needs_data
 class TestIO(setup_imagetest.ImageTestBase):
 
     def testReadWriteTransformSimple(self):

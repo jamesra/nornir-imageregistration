@@ -1,9 +1,13 @@
+import pytest
 import os
 
 import numpy as np
 
 import nornir_imageregistration
 from setup_imagetest import ImageTestBase
+
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class TestRigidImageAssembly(ImageTestBase):

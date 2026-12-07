@@ -3,6 +3,7 @@ Created on Apr 1, 2013
 
 @author: u0490822
 """
+import pytest
 import math
 import os
 import unittest
@@ -75,6 +76,7 @@ class TestMath(unittest.TestCase):
         return
 
 
+@pytest.mark.needs_data
 class TestIO(setup_imagetest.TransformTestBase):
 
     @property

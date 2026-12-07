@@ -143,6 +143,7 @@ def AssertScaleTranslateCenterPlacement(
     )
 
 
+@pytest.mark.needs_data
 class TestStos(setup_imagetest.ImageTestBase):
 
     def testStosWrite(self):
@@ -173,6 +174,7 @@ class TestStos(setup_imagetest.ImageTestBase):
         print(str(rec))
 
 
+@pytest.mark.needs_data
 class TestStosBrute(setup_imagetest.ImageTestBase):
 
     def setUp(self):
@@ -294,6 +296,7 @@ class TestStosBrute(setup_imagetest.ImageTestBase):
         self.assertIsNotNone(loadedTransform)
 
 
+@pytest.mark.needs_data
 class TestStosBruteWithMask(setup_imagetest.ImageTestBase):
 
     def setUp(self):
@@ -512,6 +515,7 @@ class TestStosBruteWithMask(setup_imagetest.ImageTestBase):
         self.runStosBruteExecuteWithMask()
 
 
+@pytest.mark.needs_data
 class TestStosBruteToSameImage(setup_imagetest.ImageTestBase):
 
     def setUp(self):
@@ -707,6 +711,7 @@ class TestStosBruteToSameImage(setup_imagetest.ImageTestBase):
                                                              AngleSearchRange=[0])
 
 
+@pytest.mark.needs_data
 class TestLogPolarStosWithMask(setup_imagetest.ImageTestBase):
 
     def setUp(self):

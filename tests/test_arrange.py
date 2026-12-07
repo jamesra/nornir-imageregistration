@@ -4,6 +4,7 @@ Created on Dec 13, 2013
 @author: James Anderson
 '''
 
+import pytest
 import glob
 import os
 import unittest
@@ -32,6 +33,9 @@ import picklehelper
 
 import setup_imagetest
 from setup_imagetest import input_nornir_join
+
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 # from pylab import *

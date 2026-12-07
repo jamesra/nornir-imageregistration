@@ -24,6 +24,8 @@ import nornir_imageregistration.tile_overlap
 import setup_imagetest
 import test_arrange
 
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
+
 
 class TestMosaicTilesetTileOffsets(setup_imagetest.TransformTestBase):
     @property

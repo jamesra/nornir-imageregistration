@@ -3,6 +3,7 @@ Created on Aug 31, 2018
 
 @author: u0490822
 '''
+import pytest
 import os
 import unittest
 
@@ -18,6 +19,8 @@ import nornir_shared.plot
 import nornir_imageregistration.files
 from nornir_imageregistration.transforms import factory, metrics
 import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class TestTransformMetrics(setup_imagetest.TestBase):

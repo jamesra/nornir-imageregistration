@@ -8,11 +8,14 @@ import unittest
 
 import nornir_imageregistration as nir
 import nornir_imageregistration.tileset as tiles
+import pytest
 
 try:
     import setup_imagetest
 except (ImportError, ModuleNotFoundError):
     from . import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class TestTiles(setup_imagetest.ImageTestBase):

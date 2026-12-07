@@ -4,6 +4,7 @@ Created on Feb 20, 2019
 @author: u0490822
 '''
 
+import pytest
 import os
 import unittest
 
@@ -17,6 +18,8 @@ try:
     import setup_imagetest
 except (ImportError, ModuleNotFoundError):
     from . import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class ImageProperties(object):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import os
 import unittest
 from pathlib import Path
@@ -18,6 +19,9 @@ from nornir_imageregistration.transforms import LoadTransform
 from mathfuncs.angles import assert_angles_equal_degrees
 
 import setup_imagetest
+
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 def _wrap_angle_diff(measured: float, expected: float) -> float:

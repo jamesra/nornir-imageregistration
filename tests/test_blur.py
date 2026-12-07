@@ -3,6 +3,7 @@ Created on Mar 12, 2013
 
 @author: u0490822
 """
+import pytest
 import os
 import unittest
 from typing import Any
@@ -11,6 +12,8 @@ import numpy as np
 
 import nornir_imageregistration
 import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 def _cp_for_get_array_module():

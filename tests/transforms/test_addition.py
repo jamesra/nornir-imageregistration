@@ -5,6 +5,7 @@ Created on Jan 31, 2020
 
 Tests transform addition
 '''
+import pytest
 import os
 import unittest
 
@@ -13,6 +14,8 @@ import numpy
 from .checks import TransformCheck
 import nornir_imageregistration
 from setup_imagetest import TransformTestBase
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class TestTranslationTransformAddition(TransformTestBase):

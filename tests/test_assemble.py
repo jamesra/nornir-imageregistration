@@ -7,6 +7,7 @@ import os
 import unittest
 
 import numpy as np
+import pytest
 
 # Check if cupy is available, and if it is not import thunks that refer to scipy/numpy
 try:
@@ -32,6 +33,8 @@ import nornir_imageregistration
 from nornir_imageregistration import AlignmentRecord
 import nornir_imageregistration.assemble as assemble
 import setup_imagetest
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 def ShowComparison(*args, **kwargs):

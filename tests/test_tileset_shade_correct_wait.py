@@ -16,6 +16,7 @@ These tests pin both halves: the deferred-pool behaviour that was broken, and th
 behaviour that must not change.
 """
 
+import pytest
 import os
 import unittest
 from unittest import mock
@@ -35,6 +36,9 @@ except (ImportError, ModuleNotFoundError):
 # class body would be mangled with the class name.
 _ONE_IMAGE_WORKER = next(name for name in vars(tileset)
                          if name.endswith('CorrectBrightfieldShadingOneImage'))
+
+
+pytestmark = pytest.mark.needs_data  # reads the TESTINPUTPATH corpus; skips without it
 
 
 class _DeferredTask:
