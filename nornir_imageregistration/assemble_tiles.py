@@ -698,8 +698,8 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
     :param MosaicTileset mosaic_tileset: Tileset to assemble
     :param tuple TargetRegion: (MinX, MinY, Width, Height) or Rectangle class.  Specifies the SourceSpace to render from
     :param float target_space_scale: Scalar for the target space coordinates.  Used to downsample or upsample the output image.  Changes the coordinates of the target space control points of the transform. 
-    :param float target_space_scale: Scalar for the source space coordinates.  Must match the change in scale of input images relative to the transform source space coordinates.  So if downsampled by
-    4 images are used, this value should be 0.25.  Calculated to be correct if None.  Specifying is an optimization to reduce I/O of reading image files to calculate.
+    The source-space scale comes from ``mosaic_tileset.image_to_source_space_scale`` (the images' downsample
+    factor, e.g. 4); when ``target_space_scale`` is None the output uses its inverse (e.g. 0.25).
     """
     timer = nornir_shared.tasktimer.TaskTimer()
 

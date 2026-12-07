@@ -259,9 +259,9 @@ class Tile:
         """
         :param transform: The transform object
         :param imagepath: Full path to the image to be transformed.  This can also be a NumPy or CuPy ndarray for testing purposes, but the tile will not marshall across process boundaries.
-        :param float image_to_source_space_scale: Scalar for the transform source space coordinates.  Must match the change in scale of input images relative to the transform source space coordinates.  So if downsampled by
-        4 images are used and the transform is at full-resolution as is customary this value should be 0.25.
-        Calculated to be correct if None.  Specifying is an optimization to reduce I/O of reading image files to calculate.
+        :param float image_to_source_space_scale: Multiplier from image pixel coordinates to the transform's source space
+        coordinates.  It is the image's downsample factor, so it is >= 1: if downsampled-by-4 images are used and the
+        transform is at full resolution, as is customary, this value is 4 (not 0.25).  Required; None raises ValueError.
         :param value_scale: Divide integer pixels by this fixed value when loading instead of the dtype's maximum,
         so every tile keeps the same value unit (crushed codes). The tile's gain from its ``nornir_crush`` chunk is
         applied too, so assembled codes are gain-corrected with gain 1. None divides by the dtype's maximum.

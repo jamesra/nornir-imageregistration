@@ -65,8 +65,9 @@ def CreateFromMosaic(mosaic: str | nornir_imageregistration.mosaic.Mosaic, image
     """
     :param mosaic: The mosaic we are pulling transforms and image filenames from
     :param tile_value_scale: Fixed divisor for integer tile pixels (see :class:`Tile`); None divides by the dtype's maximum
-    :param image_to_source_space_scale: Scalar for the transform source space coordinates.  Must match the change in scale of input images relative to the transform source space coordinates.  So if downsampled by
-    4 images are used and the transform is at full-resolution as is customary this value should be 0.25.
+    :param image_to_source_space_scale: Multiplier from image pixel coordinates to the transform's source space
+    coordinates.  It is the image's downsample factor, so it is >= 1: if downsampled-by-4 images are used and the
+    transform is at full resolution, as is customary, this value is 4 (not 0.25).
     """
 
     if mosaic is None:
@@ -107,7 +108,8 @@ def Create(transforms, imagepaths, image_to_source_space_scale: float) -> Mosaic
     """
     :param transforms:
     :param imagepaths:
-    :param image_to_source_space_scale:
+    :param image_to_source_space_scale: The images' downsample factor relative to the transforms' source space
+    (>= 1; 4 for downsampled-by-4 images with full-resolution transforms).  See :func:`CreateFromMosaic`.
     """
 
     obj = MosaicTileset(image_to_source_space_scale=image_to_source_space_scale)
