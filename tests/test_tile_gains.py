@@ -275,6 +275,25 @@ class TestShadingDrift(unittest.TestCase):
         gains = np.array(list(result.gains.values()))
         self.assertTrue(0.75 < gains.min() and gains.max() < 1.25, f"{gains.min():.3f}..{gains.max():.3f}")
 
+    def test_rc2_850_raw_run_away_that_recovers_is_caught(self):
+        """RC2 850 (overlaps from its raw tiles, as ImportIDoc measures them): the solve's used overlaps fall from 2689
+        to 2654 and recover to 2674 without converging, so the fall by the last iteration (15) is under 1% (27) but the
+        fall below the most so far (35) is not. One constant left a lower-right edge ramp of 52 tiles over 1.4."""
+        measurements, ids, centres = _measurements_from_fixture(
+            os.path.join(os.path.dirname(__file__), 'fixtures', 'rc2_850_raw_overlaps.npz'))
+        result = tile_gains.solve_tile_gains(measurements, ids, capture_order=ids, positions=centres)
+        self.assertTrue(result.shading_by_window, "the drift was not detected")
+        gains = np.array(list(result.gains.values()))
+        self.assertTrue(0.8 < gains.min() and gains.max() < 1.65, f"{gains.min():.3f}..{gains.max():.3f}")
+        self.assertLessEqual(int((gains > 1.4).sum()), 2)
+
+    def test_gate_reads_the_fall_below_the_most_used(self):
+        """The gate: not converged and a fall of 1% below the most used after the first reweighting, at any point."""
+        self.assertTrue(tile_gains._shading_drift([2673, 2689, 2680, 2654, 2662, 2674], False, 2732))  # 850: 35 >= 27
+        self.assertFalse(tile_gains._shading_drift([2673, 2689, 2680, 2654, 2662, 2674], True, 2732))  # converged
+        self.assertFalse(tile_gains._shading_drift([1163, 1045, 1078, 1090, 1091], False, 1318))  # 22: recovers only
+        self.assertFalse(tile_gains._shading_drift([2689, 2654], False, 2732))  # too few iterations
+
 
 class TestStampGainPng(unittest.TestCase):
 

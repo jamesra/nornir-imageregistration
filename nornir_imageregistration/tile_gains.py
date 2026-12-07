@@ -352,24 +352,32 @@ _BLOCK_SPREAD = 0.5
 #: Capture-order tiles per shading window when the solve models a shading drift (see :func:`solve_tile_gains`).
 SHADING_WINDOW_TILES = 100
 
-#: A solve is taken to be running away on a shading drift when it has not converged and the overlaps it uses fell by
-#: at least this fraction of all overlaps from their most after the first reweighting to the last iteration.
+#: A solve is taken to be running away on a shading drift when it has not converged and, after the first reweighting,
+#: the overlaps it uses fell at some iteration by at least this fraction of all overlaps below their most so far.
 SHADING_DRIFT_LOSS = 0.01
 
 
 def _shading_drift(history: Sequence[int], converged: bool, n_overlaps: int) -> bool:
     """
-    Whether a constant-shading solve ran away on a shading drift: still not converged, steadily losing overlaps.
+    Whether a constant-shading solve ran away on a shading drift: not converged, and it lost overlaps it had accepted.
 
     The beam's illumination pattern can drift during a capture (RC2 224: the top-bottom edge shading moves from -0.08 to
     +0.01 over the last 500 tiles). With one shading constant per direction the drifted overlaps read as gain
     differences that compound along rows or columns; the reweighting then rejects the overlaps that resist the ramp,
-    the ramp grows, and more overlaps are rejected, iteration after iteration. Clean sections converge, and sections
-    with real exposure changes (RC2 22, 75) lose overlaps at the first reweighting and then settle or recover.
+    the ramp grows, and more overlaps are rejected. The run-away can stall and partly recover without converging (RC2
+    850 from raw tiles: 2689 overlaps used after the first reweighting, 2654 at the fourth, 2674 at the twelfth), so
+    the test is the largest fall below the most used so far, not the fall by the last iteration. Clean sections
+    converge, and sections with real exposure changes (RC2 22, 75) lose overlaps at the first reweighting (excluded:
+    the history starts after it) and then settle or recover. Measured over RC2-v2 and RC1 (1320 sections): the three
+    drifting sections fall 1.3-2.9% of their overlaps, every other section 0.38% or less.
     """
     if converged or len(history) < 3:
         return False
-    return max(history[1:]) - history[-1] >= SHADING_DRIFT_LOSS * n_overlaps
+    most, fall = history[1], 0
+    for used in history[1:]:
+        most = max(most, used)
+        fall = max(fall, most - used)
+    return fall >= SHADING_DRIFT_LOSS * n_overlaps
 
 
 def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Iterable[int],
