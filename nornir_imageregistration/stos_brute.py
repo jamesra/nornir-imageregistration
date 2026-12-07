@@ -1294,6 +1294,11 @@ def SliceToSliceRigidRegistration(target_image: ImageLike,
        """
     use_cp = _use_cupy_for_scoring(use_gpu)
 
+    # An empty range ("" from a caller, or an empty list) means no range, as on the command line: as an explicit
+    # empty set it searched only the log-polar estimate (Docs RC, 2026-12-07: -99.8 deg against -96.8 deg).
+    if AngleSearchRange is not None and len(AngleSearchRange) == 0:
+        AngleSearchRange = None
+
     if AngleSearchRange is not None:
         if not isinstance(AngleSearchRange, set):
             AngleSearchRange = set(AngleSearchRange)  # type: ignore[assignment]
