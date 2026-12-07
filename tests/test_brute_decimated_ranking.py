@@ -52,7 +52,7 @@ import pytest
 import nornir_imageregistration
 from nornir_imageregistration import stos_brute
 
-_IMAGE_DIR = r'D:\nornir-testdata\Images'
+_IMAGE_DIR = os.path.join(os.environ.get('TESTINPUTPATH', ''), 'Images')
 _TARGET = os.path.join(_IMAGE_DIR, '0162_ds32.png')
 _SOURCE = os.path.join(_IMAGE_DIR, '0164_ds32.png')
 

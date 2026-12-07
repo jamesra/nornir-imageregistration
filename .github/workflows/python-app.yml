@@ -71,7 +71,8 @@ jobs:
     - name: Download CI fixture zip (cache miss)
       if: steps.fixture-cache.outputs.cache-hit != 'true'
       id: fixture-download
-      continue-on-error: true
+      # No continue-on-error: a missing fixture pack must fail the run, not skip the B-class tests (as in the
+      # umbrella's unit-tests.yml).
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       shell: bash
