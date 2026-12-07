@@ -77,6 +77,44 @@ class TestAssembleTileFailure(unittest.TestCase):
         """The entry point buildmanager uses (Parallel on NumPy with more than one tile)."""
         self._assert_fails_naming_tiles(lambda tileset: tileset.AssembleImage())
 
+    def _assert_first_tile_failure_is_listed(self, assemble, damage) -> None:
+        """Docs RC, prod-1.7.38: an unreadable first tile crashed _assemble_output_dtype with a bare OSError."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tileset = _build_row(tmp_dir)
+            bad = [os.path.join(tmp_dir, '000.png'), os.path.join(tmp_dir, '002.png')]
+            for path in bad:
+                damage(path)
+            with self.assertRaises(AssembleTileError) as ctx:
+                assemble(tileset)
+            self.assertEqual(sorted(ctx.exception.failed_tiles), sorted(bad))
+
+    def test_first_tile_truncated(self) -> None:
+        def truncate(path: str) -> None:
+            with open(path, 'rb') as f:
+                data = f.read()
+            with open(path, 'wb') as f:
+                f.write(data[:len(data) // 2])
+
+        for assemble in (assemble_tiles.TilesToImage, assemble_tiles.TilesToImageThreaded,
+                         assemble_tiles.TilesToImageParallel):
+            with self.subTest(assemble=assemble.__name__):
+                self._assert_first_tile_failure_is_listed(assemble, truncate)
+
+    def test_first_tile_missing(self) -> None:
+        for assemble in (assemble_tiles.TilesToImage, assemble_tiles.TilesToImageThreaded,
+                         assemble_tiles.TilesToImageParallel):
+            with self.subTest(assemble=assemble.__name__):
+                self._assert_first_tile_failure_is_listed(assemble, os.remove)
+
+    def test_no_tile_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tileset = _build_row(tmp_dir)
+            for tile in tileset.values():
+                _corrupt(tile.ImagePath)
+            with self.assertRaises(AssembleTileError) as ctx:
+                assemble_tiles.TilesToImage(tileset)
+            self.assertEqual(sorted(ctx.exception.failed_tiles), sorted(t.ImagePath for t in tileset.values()))
+
     def test_read_error_is_reported_as_it_happened(self) -> None:
         """An existing tile whose read fails is not reported as missing; the OS error is kept."""
         real_load = core._load_image_by_extension_once

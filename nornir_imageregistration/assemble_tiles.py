@@ -381,11 +381,19 @@ def _assemble_output_dtype(mosaic_tileset: nornir_imageregistration.MosaicTilese
     float16 via the pool path and float32 (or whatever the tile holds) via the
     others when tiles carry in-memory arrays (#112). Path-loaded tiles already
     load as ``default_image_dtype()``, so this stays a no-op for that case.
+
+    A tile that cannot be read is passed over for the next one: the assembly reports it with every other failed
+    tile (AssembleTileError). When no tile can be read, AssembleTileError lists them all here.
     """
-    first_tile = next(iter(mosaic_tileset.values()), None)
-    if first_tile is None:
+    if len(mosaic_tileset) == 0:
         raise ValueError("Mosaic Tileset has no tiles.")
-    return first_tile.Image.dtype
+    failures: list[tuple[str, str]] = []
+    for tile in mosaic_tileset.values():
+        try:
+            return tile.Image.dtype
+        except OSError as e:
+            failures.append((str(tile.ImagePath), f'Unable to read tile {tile.ImagePath}: {e}'))
+    raise nornir_imageregistration.AssembleTileError(failures)
 
 
 def TilesToImage(mosaic_tileset: nornir_imageregistration.MosaicTileset,
