@@ -64,16 +64,15 @@ class TransformWarpView:
         :param RenderToSourceSpace:
         :param title:
         :param str outputfullpath: Filename to save, if None then display interactively
-        :param float maxAngle: The angle that maps to the highest value in the temperature map of the output.  Defaults to maximum angle found
+        :param float maxAngle: The angle, in degrees, that maps to the highest value in the temperature map of the output.  Defaults to maximum angle found
         '''
 
+        # Draw in degrees, the unit -MaxAngle takes.
+        measurement = numpy.degrees(numpy.asarray(list(map(numpy.max, self.angle_delta))))
         if maxAngle is None:
-            maxAngle = numpy.max(list(map(numpy.max, self.angle_delta)))
-        else:
-            maxAngle = (maxAngle / 180) * numpy.pi
+            maxAngle = numpy.max(measurement)
 
-        # maxVal = numpy.pi / 12.0 #Maximum angle change is 60
-        measurement = numpy.asarray(list(map(numpy.max, self.angle_delta)))
+        # maxVal = numpy.pi / 12.0 #Maximum angle change is 15 degrees
 
         if RenderToSourceSpace:
             points = self.transform.SourcePoints  # type: ignore[reportAttributeAccessIssue]
@@ -99,12 +98,13 @@ class TransformWarpView:
                             vmax=maxAngle, shading='gouraud')
 
         cbar = fig1.colorbar(tpc)
-        cbar.set_label('Angle delta (radians)')
+        cbar.set_label('Angle delta (degrees)')
         # ax1.plot(points[:,1], points[:,0], 'o')
         if title is None:
             title = 'Normalized mean difference in vertex triangle angles\nVolume vs Section space'
         ax1.set_title(title)
-        # ax1.invert_yaxis()
+        # Points are (Y, X) image coordinates: row 0 is the top of the section, as in the images.
+        ax1.invert_yaxis()
 
         if outputfullpath is not None:
             # Calculate figure size for the desired resolution
@@ -145,8 +145,8 @@ class TransformWarpView:
         #        if numbins > 500:
         # numbins = int(numpy.sqrt(self.transform.NumControlPoints) * numpy.log(self.transform.NumControlPoints))
 
-        maxVal = numpy.pi / 12.0  # Maximum angle change is 60
-        numbins = 120  # A bin every 1/2 degree
+        maxVal = numpy.pi / 12.0  # Maximum angle change is 15 degrees (radians here)
+        numbins = 120  # A bin every 1/8 degree
 
         h = nornir_shared.histogram.Histogram.Init(0, maxVal, numbins)
         h.Add(measurement)  # type: ignore[arg-type]
