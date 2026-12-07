@@ -10,9 +10,12 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image
+from scipy import ndimage
 
 import nornir_imageregistration
-from nornir_imageregistration.assemble import ParameterToStosTransform, SourceImageToTargetSpace
+import nornir_imageregistration.transforms.factory
+from nornir_imageregistration.assemble import ParameterToStosTransform, SourceImageToTargetSpace, TransformStos
 from nornir_imageregistration.files.stosfile import StosFile
 from nornir_imageregistration.grid_subdivision import CenteredGridDivision
 from nornir_imageregistration.refine_shared.cell_roles import Role, masked_zncc
@@ -769,3 +772,128 @@ def attach_scores_to_paths(
         except (TypeError, ValueError):
             out[name] = None
     return out
+
+
+#: Local high-pass sigma (pixels at the scoring downsample) of the Stos-overlay-contrast rule.
+CONTRAST_HIGHPASS_SIGMA: float = 25.0
+#: Percentiles of the masked tissue the high-passed image is stretched between.
+CONTRAST_PERCENTILES: tuple[float, float] = (1.0, 99.0)
+#: Fewest pixels inside both masks for which a contrasted NCC is computed; fewer gives NaN.
+CONTRASTED_NCC_MIN_PIXELS: int = 100
+#: Relative size tolerance between an image and the .stos ImageDim (pyramid rounding, integer shrink).
+STOS_SIZE_TOLERANCE: float = 0.01
+
+
+class StosInputMismatch(ValueError):
+    """The images given for a .stos are not the ones it was computed on: control and mapped swapped, or the
+    images are at another downsample (or are other mosaics)."""
+    swapped: bool
+    control_shape: tuple[int, ...]
+    mapped_shape: tuple[int, ...]
+    want_control: tuple[float, float] | None
+    want_mapped: tuple[float, float] | None
+
+    def __init__(self, message: str, *, swapped: bool, control_shape: tuple[int, ...],
+                 mapped_shape: tuple[int, ...], want_control: tuple[float, float] | None,
+                 want_mapped: tuple[float, float] | None) -> None:
+        super().__init__(message)
+        self.swapped = swapped
+        self.control_shape = control_shape
+        self.mapped_shape = mapped_shape
+        self.want_control = want_control
+        self.want_mapped = want_mapped
+
+
+@dataclass(frozen=True)
+class ContrastedPairScore:
+    """Contrasted masked NCC of a .stos pair, with the contrasted images it was computed on."""
+    ncc: float
+    #: Pixels inside both masks as a fraction of the control mask.
+    overlap: float
+    control: NDArray[np.floating]
+    warped: NDArray[np.floating]
+
+
+def load_grey_image(path: str, shrink: int = 1) -> NDArray[np.float32]:
+    """Greyscale image as float32 (host), reduced by an integer ``shrink`` with bilinear resampling."""
+    Image.MAX_IMAGE_PIXELS = None
+    im = Image.open(path).convert("L")
+    if shrink > 1:
+        im = im.resize((im.width // shrink, im.height // shrink), Image.BILINEAR)
+    return np.asarray(im, dtype=np.float32)
+
+
+def contrast_over_mask(img: NDArray[np.floating], mask: NDArray[np.bool_],
+                       sigma: float = CONTRAST_HIGHPASS_SIGMA) -> NDArray[np.floating]:
+    """High-pass (image minus a Gaussian), then stretch to 0..1 over the masked tissue only. Host NumPy."""
+    hp = img - ndimage.gaussian_filter(img, sigma)
+    vals = hp[mask]
+    if vals.size == 0:
+        return np.zeros_like(hp)
+    lo, hi = np.percentile(vals, CONTRAST_PERCENTILES)
+    return np.clip((hp - lo) / max(hi - lo, 1e-6), 0, 1)
+
+
+def _stos_size(dim: list[float] | None) -> tuple[float, float] | None:
+    """(width, height) of a .stos ImageDim line (x, y, width, height); None when the file has none."""
+    if dim is None or len(dim) != 4 or dim[2] <= 0 or dim[3] <= 0:
+        return None
+    return float(dim[2]), float(dim[3])
+
+
+def _size_matches(shape: tuple[int, ...], size: tuple[float, float]) -> bool:
+    """True when an image of shape (height, width) is the ImageDim size, within rounding."""
+    return all(abs(got - want) <= max(2.0, STOS_SIZE_TOLERANCE * want) for got, want in zip((shape[1], shape[0]), size))
+
+
+def check_stos_inputs(stos: StosFile, control_path: str, mapped_path: str,
+                      control_shape: tuple[int, ...], mapped_shape: tuple[int, ...]) -> None:
+    """Raise StosInputMismatch when the images do not fit the .stos: swapped, or not its ImageDim size.
+
+    Swapped is detected by name (the images' file names are the .stos's, in the other order) or by size.
+    A .stos without ImageDim lines is not checked for size.
+    """
+    want_control, want_mapped = _stos_size(stos.ControlImageDim), _stos_size(stos.MappedImageDim)
+
+    def mismatch(swapped: bool) -> StosInputMismatch:
+        kind = "control and mapped are swapped" if swapped else "the images are not the size the .stos was computed on"
+        return StosInputMismatch(f"{kind}: control {control_shape[1]}x{control_shape[0]}, mapped "
+                                 f"{mapped_shape[1]}x{mapped_shape[0]}, .stos {want_control} / {want_mapped}",
+                                 swapped=swapped, control_shape=control_shape, mapped_shape=mapped_shape,
+                                 want_control=want_control, want_mapped=want_mapped)
+
+    given = (os.path.basename(control_path).lower(), os.path.basename(mapped_path).lower())
+    named = ((stos.ControlImageName or "").lower(), (stos.MappedImageName or "").lower())
+    if given[0] != given[1] and given == named[::-1]:
+        raise mismatch(True)
+    if want_control is None or want_mapped is None:
+        return
+    if _size_matches(control_shape, want_control) and _size_matches(mapped_shape, want_mapped):
+        return
+    if _size_matches(control_shape, want_mapped) and _size_matches(mapped_shape, want_control):
+        raise mismatch(True)
+    raise mismatch(False)
+
+
+def score_stos_contrasted(stos_path: str, control_path: str, control_mask_path: str, mapped_path: str,
+                          mapped_mask_path: str, shrink: int = 1) -> ContrastedPairScore:
+    """Contrasted masked NCC of control vs mapped warped by ``stos_path`` (Stos-overlay-contrast rule).
+
+    Pass the Leveled (or Quantized) images and their Assemble masks, not Blob, at the .stos's downsample, or
+    ``shrink`` times larger (``shrink=2`` scores a ds64 brute on ds32 images). Each image is high-passed and
+    stretched over its own masked tissue; the NCC counts only pixels inside both masks, and is NaN with fewer than
+    CONTRASTED_NCC_MIN_PIXELS of them. Raises StosInputMismatch when the images do not fit the .stos. Host NumPy.
+    """
+    stos = StosFile.Load(stos_path)
+    transform = nornir_imageregistration.transforms.factory.LoadTransform(stos.Transform, pixelSpacing=1.0)
+    ctrl, cmask = load_grey_image(control_path, shrink), load_grey_image(control_mask_path, shrink) > 0
+    mapped, mmask = load_grey_image(mapped_path, shrink), load_grey_image(mapped_mask_path, shrink) > 0
+    check_stos_inputs(stos, control_path, mapped_path, ctrl.shape, mapped.shape)
+    warped = TransformStos(transform, fixedImage=ctrl, warpedImage=mapped)
+    warped_mask = TransformStos(transform, fixedImage=ctrl, warpedImage=mmask.astype(np.float32))
+    warped = np.asarray(nornir_imageregistration.EnsureNumpyArray(warped), dtype=np.float32)
+    wmask = np.asarray(nornir_imageregistration.EnsureNumpyArray(warped_mask)) > 0.5
+    both = cmask & wmask & (warped > 0)
+    c, w = contrast_over_mask(ctrl, cmask), contrast_over_mask(warped, wmask)
+    ncc = float(np.corrcoef(c[both], w[both])[0, 1]) if both.sum() > CONTRASTED_NCC_MIN_PIXELS else float("nan")
+    return ContrastedPairScore(ncc=ncc, overlap=float(both.sum() / max(cmask.sum(), 1)), control=c, warped=w)
