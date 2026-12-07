@@ -17,7 +17,6 @@ def _searched_angles(monkeypatch: pytest.MonkeyPatch, angle_range) -> set[float]
 
     def _capture(*args, **kwargs):
         captured['settings'] = kwargs.get('settings', args[2] if len(args) > 2 else None)
-        return None
 
     monkeypatch.setattr(stos_brute, 'SliceToSliceRigidRegistrationWithPreprocessedImages', _capture)
     image = np.random.default_rng(0).random((64, 64), dtype=np.float32)
