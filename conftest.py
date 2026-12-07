@@ -143,7 +143,8 @@ def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001 - pytest hook sig
     contention was invisible at the time. Failing here turns a silent leak into a visible
     one, and killing the survivors stops it poisoning the next run.
 
-    Set ``NORNIR_ALLOW_LEAKED_WORKERS=1`` to reduce this to a printed warning.
+    Set ``NORNIR_ALLOW_LEAKED_WORKERS`` to any value other than blank or ``0`` to skip this
+    check entirely: leaked workers are neither reported nor killed.
     """
     if os.environ.get(_LEAK_CHECK_OPT_OUT, '').strip() not in ('', '0'):
         return
