@@ -207,7 +207,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
     known_offsets, skipped_known_offsets = _known_offset_links(config.known_offsets, tileset)
     no_overlap_pairs = {offset.ID for offset in known_offsets if offset.IsNoOverlap}
     failed_pairs: dict[tuple[int, int], str] = {}
-    translated_final_layouts: list[Layout] = []
+    translated_groups: list[list[int]] = []
 
     last_pass_overlaps = None
     translated_layout = None
@@ -309,6 +309,8 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
 
         translated_final_layouts = nornir_imageregistration.layout.BuildLayoutWithHighestWeightsFirst(
             scaled_translated_layout)
+        # The report's groups, read now: relaxing and merging below move every group into the first layout in place.
+        translated_groups = [sorted(int(i) for i in layout.nodes) for layout in translated_final_layouts]
 
         # Should we do a shorter pass on the first run?
         relax_iterations = config.max_relax_iterations
@@ -373,7 +375,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         report.passes = pass_count
         # Each group was assembled from measured or known offsets; groups were joined to one
         # another only by stage offsets. Tiles in no group had no qualifying overlap at all.
-        report.groups = [sorted(int(i) for i in layout.nodes) for layout in translated_final_layouts]
+        report.groups = translated_groups
         grouped = {tile_id for group in report.groups for tile_id in group}
         report.groups.extend([int(tile_id)] for tile_id in sorted(tileset.keys()) if tile_id not in grouped)
         report.groups.sort(key=lambda group: (-len(group), group[0]))

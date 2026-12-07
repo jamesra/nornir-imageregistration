@@ -352,6 +352,38 @@ class TestArrangeTilesWithTranslateFillsTheReport(_TextureTiles):
         self.assertEqual([9], [len(g) for g in report.groups])
 
 
+class TestGroupsJoinedAtStageOffsets(_TextureTiles):
+    """Groups joined only by stage offsets are reported as they were before the merge, so they do not overlap.
+
+    Docs RC round 39 (2026-12-07): MergeDisconnectedLayoutsWithOffsets merged the groups into the first layout in
+    place before report.groups was read, so a 16-tile section reported [[0..15], [4..15]].
+    """
+
+    def setUp(self):
+        super().setUp()
+        # Blank the strip where columns 1 and 2 overlap: those pairs fail the feature score, so the right column is its
+        # own group, attached to the rest only by its stage offsets.
+        (seam_start, seam_end) = (2 * _STEP, _STEP + _TILE)
+        for (tile_id, path) in enumerate(self.paths):
+            x0 = int(_true_position(tile_id)[1])
+            (start, end) = (max(seam_start - x0, 0), min(seam_end - x0, _TILE))
+            if start < end:
+                with Image.open(path) as im:
+                    pixels = np.asarray(im).copy()
+                pixels[:, start:end] = 128
+                Image.fromarray(pixels).save(path)
+
+    def test_groups_do_not_overlap(self):
+        settings = nornir_imageregistration.settings.TranslateSettings(
+            min_overlap=0.05, max_relax_iterations=50, max_translate_iterations=2,
+            feature_score_threshold=0.5, use_feature_score=False)
+        report = TranslateReport()
+        layout, _ = arrange_mosaic.TranslateTiles2(self.tileset([_true_position(i) for i in range(9)]), settings,
+                                                   report=report)
+        self.assertEqual([[0, 1, 3, 4, 6, 7], [2, 5, 8]], report.groups)
+        self.assertEqual(list(range(9)), sorted(layout.nodes))  # the merge itself still joins every tile
+
+
 class TestOffsetsFile(unittest.TestCase):
 
     def setUp(self):
