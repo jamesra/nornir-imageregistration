@@ -2272,9 +2272,10 @@ def _warp_overlap_for_grid_refine(
     """Crop a tile to its overlap source rect and warp only the padded target ROI."""
     try:
         full_source_image = nornir_imageregistration.ImageParamToImageArray(tile.Image)
-    except IOError:
+    except IOError as e:
+        # Keep the OS error: a tile that exists can fail to read (ENOMEM, EIO), and "does not exist" misled.
         return nornir_imageregistration.transformed_image_data.TransformedImageDataError(
-            error_msg=f'Tile does not exist {tile.ImagePath}')
+            error_msg=f'Unable to read tile {tile.ImagePath}: {e}')
     except ValueError as ve:
         return nornir_imageregistration.transformed_image_data.TransformedImageDataError(error_msg=f'{ve}')
 
