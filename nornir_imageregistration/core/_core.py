@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import bisect
+import errno
 import math
 import multiprocessing
 from multiprocessing import shared_memory
@@ -2645,6 +2646,10 @@ def LoadImage(ImageFullPath: str,
     """
     if not os.path.isfile(ImageFullPath):
         # logger = logging.getLogger(__name__)
+        if os.path.isdir(ImageFullPath):
+            # A folder in a tile's place (Docs RC, prod-1.7.38) is not a missing file: say what is there.
+            prettyoutput.LogErr(f'Is a directory, not an image: {ImageFullPath}')
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), ImageFullPath)
         prettyoutput.LogErr(f'File does not exist: {ImageFullPath}')
         raise FileNotFoundError(f"Unable to load image: {ImageFullPath}")
 

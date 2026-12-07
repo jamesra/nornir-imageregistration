@@ -115,6 +115,21 @@ class TestAssembleTileFailure(unittest.TestCase):
                 assemble_tiles.TilesToImage(tileset)
             self.assertEqual(sorted(ctx.exception.failed_tiles), sorted(t.ImagePath for t in tileset.values()))
 
+    def test_folder_in_place_of_a_tile_is_reported_as_a_directory(self) -> None:
+        """Docs RC, prod-1.7.38: a folder in a tile's place was reported as "Unable to load image"."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tileset = _build_row(tmp_dir)
+            folder = os.path.join(tmp_dir, '001.png')
+            os.remove(folder)
+            os.mkdir(folder)
+            with self.assertRaises(IsADirectoryError):
+                nornir_imageregistration.LoadImage(folder)
+            with self.assertRaises(AssembleTileError) as ctx:
+                assemble_tiles.TilesToImage(tileset)
+            self.assertEqual(ctx.exception.failed_tiles, [folder])
+            self.assertIn('Is a directory', str(ctx.exception))
+            self.assertNotIn('Unable to load image', str(ctx.exception))
+
     def test_read_error_is_reported_as_it_happened(self) -> None:
         """An existing tile whose read fails is not reported as missing; the OS error is kept."""
         real_load = core._load_image_by_extension_once
