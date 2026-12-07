@@ -260,3 +260,37 @@ def test_merge_refine_without_forcing_pair(tmp_path: Path) -> None:
     entry = cache.entries['a.stos']
     assert entry['pair_zncc'] == 0.7
     assert entry['refine']['pass'] == 3
+
+
+def _write_refine_npz(path: Path, zncc: list[float]) -> None:
+    """Write a minimal refine_passNN_diagnostics.npz with every cell locked."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    values = np.asarray(zncc, dtype=np.float64)
+    np.savez_compressed(path, zncc=values, locked=np.ones(values.shape, dtype=bool))
+
+
+def test_score_stos_into_cache_attaches_only_the_pairs_refine_summary(tmp_path: Path) -> None:
+    """Each entry gets its own pair's refine diagnostics; a pair without its own file gets none."""
+    first = _write_identity_stos(tmp_path, name='2-1_ctrl-TEM_map-TEM.stos')
+    second = _write_identity_stos(tmp_path, name='3-2_ctrl-TEM_map-TEM.stos')
+    third = _write_identity_stos(tmp_path, name='4-3_ctrl-TEM_map-TEM.stos')
+    group = first.parent
+    # Refine writes each pair's passes under refine_diagnostics/<stos stem>.
+    _write_refine_npz(group / 'refine_diagnostics' / first.stem / 'refine_pass01_diagnostics.npz', [0.2])
+    _write_refine_npz(group / 'refine_diagnostics' / first.stem / 'refine_pass03_diagnostics.npz', [0.3])
+    _write_refine_npz(group / 'refine_diagnostics' / second.stem / 'refine_pass02_diagnostics.npz', [0.7])
+    # A folder-level file belongs to no pair (older layout); it must not be attached to anyone.
+    _write_refine_npz(group / 'refine_pass09_diagnostics.npz', [0.9])
+
+    cache = None
+    entries = {}
+    for stos_path in (first, second, third):
+        cache, entry, _ = score_stos_into_cache(str(group), str(stos_path), cache=cache, max_side=64,
+                                                refine_diagnostics_dir=str(group))
+        entries[stos_path.name] = entry
+
+    assert entries[first.name]['refine']['pass'] == 3
+    assert entries[first.name]['refine']['median_lock_zncc'] == pytest.approx(0.3)
+    assert entries[second.name]['refine']['pass'] == 2
+    assert entries[second.name]['refine']['median_lock_zncc'] == pytest.approx(0.7)
+    assert 'refine' not in entries[third.name]

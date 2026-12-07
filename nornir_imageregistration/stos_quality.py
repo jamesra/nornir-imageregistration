@@ -657,6 +657,16 @@ def find_latest_refine_diagnostics(directory: str) -> tuple[str, int] | None:
     return best
 
 
+def find_refine_diagnostics_for_stos(group_folder: str, stos_path: str) -> tuple[str, int] | None:
+    """Return ``(npz_path, pass_index)`` of the last refine pass for *stos_path*, or None.
+
+    Refine writes each pair's passes under ``<group>/refine_diagnostics/<stos stem>/``.
+    Files directly in the group folder name no pair, so they are never attached.
+    """
+    stos_stem = os.path.splitext(os.path.basename(stos_path))[0]
+    return find_latest_refine_diagnostics(os.path.join(group_folder, 'refine_diagnostics', stos_stem))
+
+
 def score_stos_into_cache(
         group_folder: str,
         stos_path: str,
@@ -684,7 +694,8 @@ def score_stos_into_cache(
         entry = dict(entry or {})
 
     if refine_diagnostics_dir is not None:
-        found = find_latest_refine_diagnostics(refine_diagnostics_dir)
+        # The folder's latest npz belongs to whichever pair refined last; use this pair's own.
+        found = find_refine_diagnostics_for_stos(refine_diagnostics_dir, stos_path)
         if found is not None:
             npz_path, pass_index = found
             refine = refine_summary_from_diagnostics(npz_path, pass_index=pass_index)
