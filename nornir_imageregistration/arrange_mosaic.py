@@ -24,7 +24,7 @@ from nornir_imageregistration.settings.mosaic_tile_offset import TileOffset
 from nornir_imageregistration.tile_overlap import TileOverlap
 from nornir_imageregistration.mosaic_tileset import MosaicTileset
 from nornir_imageregistration.tile import Tile
-from nornir_imageregistration.translate_report import FailedPair, TranslateReport
+from nornir_imageregistration.translate_report import FailedPair, GraphEdge, TranslateReport
 
 MATCH_NCC_RATIO = 0.5
 """A measured tile offset is a match only if its masked NCC is at least this fraction of the section's
@@ -108,6 +108,50 @@ def _apply_known_offsets(layout: Layout, known_offsets: Sequence[TileOffset], ti
                 layout.CreateNode(tile_id, tileset[tile_id].FixedBoundingBox.Center)
 
         layout.SetOffset(offset.A, offset.B, np.asarray(offset.Offset, dtype=np.float64), 1.0)
+
+
+def _final_graph(layout: Layout, groups: Sequence[Sequence[int]], known_offsets: Sequence[TileOffset],
+                 ncc_by_pair: dict[tuple[int, int], float], stage_merge_keys: Sequence[tuple[int, int]],
+                 stage_offsets: dict[tuple[int, int], Any]) -> list[GraphEdge]:
+    """The edges of translate's final layout, plus the stage offsets that joined its components.
+
+    Reads only what translate already holds: no image is read and nothing is measured. Edges inside a
+    component carry the weight they had in relaxation; an edge between components is the nearest-tile
+    link MergeDisconnectedLayouts adds after relaxation, so it has no weight.
+
+    :param groups: TranslateReport.groups; a tile's component is the index of its group.
+    """
+    component = {int(tile_id): i for i, group in enumerate(groups) for tile_id in group}
+    known_pairs = {(min(int(o.A), int(o.B)), max(int(o.A), int(o.B))) for o in known_offsets if not o.IsNoOverlap}
+    nan = float('nan')
+
+    def residual(a: int, b: int, offset: NDArray[np.floating]) -> float:
+        return float(np.linalg.norm(layout.nodes[b].Position - layout.nodes[a].Position - offset))
+
+    edges: list[GraphEdge] = []
+    for row in nornir_imageregistration.layout.OffsetsSortedByWeight(layout):
+        a, b = int(row[0]), int(row[1])
+        offset = np.asarray(row[2:4], dtype=np.float64)
+        comp_a, comp_b = component.get(a, -1), component.get(b, -1)
+        if comp_a != comp_b:
+            source, weight, ncc = 'disconnected-merge', nan, nan
+        elif (a, b) in known_pairs:
+            source, weight, ncc = 'known', float(row[4]), nan
+        else:
+            source, weight, ncc = 'measured', float(row[4]), ncc_by_pair.get((a, b), nan)
+        edges.append(GraphEdge(A=a, B=b, component_A=comp_a, component_B=comp_b, dy=float(offset[0]),
+                               dx=float(offset[1]), weight=weight, ncc=ncc, source=source,
+                               residual_px=residual(a, b, offset)))
+
+    for key in stage_merge_keys:
+        a, b = int(key[0]), int(key[1])
+        offset = np.asarray(stage_offsets[key], dtype=np.float64)
+        edges.append(GraphEdge(A=a, B=b, component_A=component.get(a, -1), component_B=component.get(b, -1),
+                               dy=float(offset[0]), dx=float(offset[1]), weight=nan, ncc=nan,
+                               source='stage-merge', residual_px=residual(a, b, offset)))
+
+    edges.sort(key=lambda e: (e.component_A, e.component_B, e.A, e.B))
+    return edges
 
 
 def CreateTileToOverlapsDict(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverlap]) -> \
@@ -222,6 +266,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
     stage_reported_overlaps = None
     relaxed_layout = None
     ncc_by_pair: dict[tuple[int, int], float] = {}  # latest masked NCC per pair, across passes
+    stage_merge_keys: list[tuple[int, int]] = []  # the stage offsets that joined components on the last pass
 
     while iPass >= 0:
         result = GenerateTileOverlaps(tileset=tileset,
@@ -326,8 +371,10 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
                                                                          max_tension_cutoff=config.max_relax_tension_cutoff)
             relaxed_layouts.append(relaxed_layout)
 
-        relaxed_layout = nornir_imageregistration.layout.MergeDisconnectedLayoutsWithOffsets(relaxed_layouts,
-                                                                                             stage_reported_overlaps)
+        stage_merge_keys = []
+        relaxed_layout = nornir_imageregistration.layout.MergeDisconnectedLayoutsWithOffsets(
+            relaxed_layouts, stage_reported_overlaps,
+            used_offset_keys=stage_merge_keys if report is not None else None)
         if relaxed_layout is None:
             # Merge returns None for an empty layout_list, so an empty translated_final_layouts
             # would have made the three dereferences below fail. Leave the loop and let the
@@ -382,6 +429,8 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         report.failed_pairs = [FailedPair(A=int(a), B=int(b), reason=reason)
                                for (a, b), reason in sorted(failed_pairs.items()) if (a, b) not in no_overlap_pairs]
         report.set_known_offsets(known_offsets, skipped_known_offsets)
+        report.graph = _final_graph(relaxed_layout, report.groups, known_offsets, ncc_by_pair,
+                                    stage_merge_keys, stage_reported_overlaps or {})
 
     # Create a mosaic file using the tile paths and transforms
     relaxed_layout.TranslateToZeroOrigin()

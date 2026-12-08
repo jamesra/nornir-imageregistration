@@ -95,6 +95,35 @@ class SeamCheck:
     flagged: bool
 
 
+GRAPH_COLUMNS = ('A', 'B', 'component_A', 'component_B', 'dy', 'dx', 'weight', 'ncc', 'source', 'residual_px')
+"""Columns of the graph sidecar (TranslateReport.save_graph), in file order."""
+
+
+@dataclasses.dataclass
+class GraphEdge:
+    """One offset in the graph translate relaxed, or one offset that joined two of its components.
+
+    dy, dx: B's position minus A's that the edge asks for, full-resolution pixels.
+    weight: the weight the edge had in relaxation; NaN for the joins, which relaxation never saw.
+    ncc: the pair's masked NCC from its last measurement; NaN when not measured or not a measured edge.
+    source: ``measured``, ``known`` (a manual offset), ``stage-merge`` (a stage offset used to place one
+    component against another) or ``disconnected-merge`` (components no stage offset joined, placed as
+    they stood, linked at their nearest tiles).
+    residual_px: |(B's final position - A's) - (dy, dx)|.
+    component_A, component_B: indices into TranslateReport.groups; equal except for the joins.
+    """
+    A: int
+    B: int
+    component_A: int
+    component_B: int
+    dy: float
+    dx: float
+    weight: float
+    ncc: float
+    source: str
+    residual_px: float
+
+
 @dataclasses.dataclass
 class TranslateReport:
     """Everything translate knows about how a section's layout was assembled.
@@ -117,6 +146,8 @@ class TranslateReport:
     joins: list[JoinCheck] = dataclasses.field(default_factory=list)
     seams: list[SeamCheck] = dataclasses.field(default_factory=list)
     review_reasons: list[str] = dataclasses.field(default_factory=list)
+    # The final relaxed graph; written to its own file by save_graph, not to the JSON report.
+    graph: list[GraphEdge] = dataclasses.field(default_factory=list)
 
     @property
     def needs_review(self) -> bool:
@@ -220,7 +251,8 @@ class TranslateReport:
                         f"position placed it and nothing can check it.")
 
     def to_dict(self) -> dict[str, Any]:
-        data = dataclasses.asdict(self)
+        data = dataclasses.asdict(dataclasses.replace(self, graph=[]))
+        del data['graph']
         data['version'] = REPORT_VERSION
         data['needs_review'] = self.needs_review
         return data
@@ -229,6 +261,45 @@ class TranslateReport:
         """Write the report as JSON."""
         with open(path, 'w', encoding='utf-8') as report_file:
             json.dump(self.to_dict(), report_file, indent=1)
+
+    def save_graph(self, path: str) -> None:
+        """Write the graph as tab-separated text, one edge per row (GRAPH_COLUMNS); NaN is an empty cell."""
+        with open(path, 'w', encoding='utf-8', newline='\n') as graph_file:
+            graph_file.write('\t'.join(GRAPH_COLUMNS) + '\n')
+            graph_file.writelines(_graph_row(edge) for edge in self.graph)
+
+
+def load_graph(path: str) -> list[GraphEdge]:
+    """Read a graph file written by TranslateReport.save_graph."""
+    edges = []
+    with open(path, encoding='utf-8') as graph_file:
+        header = graph_file.readline().rstrip('\n').split('\t')
+        if tuple(header) != GRAPH_COLUMNS:
+            raise ValueError(f"{path} is not a translate graph file: header {header}")
+        for line in graph_file:
+            a, b, comp_a, comp_b, dy, dx, weight, ncc, source, residual = line.rstrip('\n').split('\t')
+            edges.append(GraphEdge(A=int(a), B=int(b), component_A=int(comp_a), component_B=int(comp_b),
+                                   dy=_read_graph_number(dy), dx=_read_graph_number(dx),
+                                   weight=_read_graph_number(weight), ncc=_read_graph_number(ncc),
+                                   source=source, residual_px=_read_graph_number(residual)))
+    return edges
+
+
+def _graph_row(edge: GraphEdge) -> str:
+    """One line of the graph file, in GRAPH_COLUMNS order."""
+    return '\t'.join((
+        str(edge.A), str(edge.B), str(edge.component_A), str(edge.component_B),
+        _graph_number(edge.dy, '.3f'), _graph_number(edge.dx, '.3f'),
+        _graph_number(edge.weight, '.6g'), _graph_number(edge.ncc, '.4f'),
+        edge.source, _graph_number(edge.residual_px, '.3f'))) + '\n'
+
+
+def _graph_number(value: float, spec: str) -> str:
+    return format(value, spec) if math.isfinite(value) else ''
+
+
+def _read_graph_number(text: str) -> float:
+    return float(text) if text else float('nan')
 
 
 def load_known_offsets(path: str) -> list[TileOffset]:

@@ -165,6 +165,25 @@ class TestNoOverlapRows(_TextureTiles):
         self.assertEqual([9], [len(g) for g in report.groups])
         self.assertLess(self.relative_error(layout), 2.0)
 
+    def test_a_cut_survives_every_pass_although_the_pair_is_measured_again(self):
+        # The moved column makes every pass re-measure 4|5 (its expected offset changes as the column
+        # relaxes). The cut must still be missing from the final graph.
+        measured: list[set[tuple[int, int]]] = []
+        find_tile_offsets = arrange_mosaic._FindTileOffsets
+
+        def spy(overlaps, *args, **kwargs):
+            measured.append({tuple(int(i) for i in o.ID) for o in overlaps})
+            return find_tile_offsets(overlaps, *args, **kwargs)
+
+        report = TranslateReport()
+        with mock.patch.object(arrange_mosaic, '_FindTileOffsets', side_effect=spy):
+            layout, _ = arrange_mosaic.TranslateTiles2(self.tileset(self.right_column_moved((_TILE // 4, 0))),
+                                                       _settings([TileOffset.CreateNoOverlap(4, 5)]), report=report)
+        self.assertGreaterEqual(report.passes, 2)
+        self.assertTrue(all((4, 5) in pairs for pairs in measured[:2]), measured)
+        self.assertFalse(layout.ContainsOffset((4, 5)))
+        self.assertNotIn((4, 5), {(e.A, e.B) for e in report.graph})
+
     def test_apply_removes_the_spring_and_leaves_weights_alone(self):
         layout = nornir_imageregistration.layout.Layout()
         for tile_id, position in ((1, (0.0, 0.0)), (2, (0.0, 96.0)), (3, (96.0, 0.0))):
@@ -382,6 +401,72 @@ class TestGroupsJoinedAtStageOffsets(_TextureTiles):
                                                    report=report)
         self.assertEqual([[0, 1, 3, 4, 6, 7], [2, 5, 8]], report.groups)
         self.assertEqual(list(range(9)), sorted(layout.nodes))  # the merge itself still joins every tile
+
+    def test_the_graph_names_the_stage_offsets_that_joined_the_groups(self):
+        settings = nornir_imageregistration.settings.TranslateSettings(
+            min_overlap=0.05, max_relax_iterations=50, max_translate_iterations=2,
+            feature_score_threshold=0.5, use_feature_score=False)
+        report = TranslateReport()
+        layout, _ = arrange_mosaic.TranslateTiles2(self.tileset([_true_position(i) for i in range(9)]), settings,
+                                                   report=report)
+        stage = [e for e in report.graph if e.source == 'stage-merge']
+        self.assertEqual([(1, 2), (4, 5), (7, 8)], sorted((e.A, e.B) for e in stage))
+        for edge in stage:
+            self.assertEqual((0, 1), (edge.component_A, edge.component_B))
+            self.assertEqual((0.0, float(_STEP)), (edge.dy, edge.dx))
+            self.assertTrue(np.isnan(edge.weight))
+        inside = [e for e in report.graph if e.source != 'stage-merge']
+        self.assertEqual(sorted(layout.linked_nodes), sorted((e.A, e.B) for e in inside))
+        self.assertTrue(all(e.source == 'measured' and e.component_A == e.component_B for e in inside))
+
+
+class TestTranslateGraph(_TextureTiles):
+    """The report carries the final relaxed graph, written to its own tab-separated file."""
+
+    def translate(self, known=None):
+        report = TranslateReport()
+        layout, _ = arrange_mosaic.TranslateTiles2(self.tileset(self.right_column_moved((_FAR, 0))),
+                                                   _settings(known), report=report)
+        return layout, report
+
+    def test_every_edge_of_the_final_layout_is_listed_with_its_weight_and_residual(self):
+        layout, report = self.translate([TileOffset(A=1, B=2, Y=0.0, X=float(_STEP))])
+        self.assertEqual(sorted(layout.linked_nodes), sorted((e.A, e.B) for e in report.graph))
+        by_pair = {(e.A, e.B): e for e in report.graph}
+        self.assertEqual('known', by_pair[(1, 2)].source)
+        self.assertEqual(1.0, by_pair[(1, 2)].weight)
+        self.assertEqual((0.0, float(_STEP)), (by_pair[(1, 2)].dy, by_pair[(1, 2)].dx))
+        for (a, b), edge in by_pair.items():
+            self.assertEqual(0, edge.component_A)
+            self.assertEqual(0, edge.component_B)
+            self.assertAlmostEqual(layout.nodes[a].GetWeight(b), edge.weight)
+            expected = np.linalg.norm(layout.nodes[b].Position - layout.nodes[a].Position - (edge.dy, edge.dx))
+            self.assertAlmostEqual(expected, edge.residual_px)
+            if edge.source == 'measured':
+                self.assertTrue(np.isfinite(edge.ncc))
+                self.assertLess(edge.residual_px, 2.0)
+
+    def test_the_graph_file_round_trips_and_stays_out_of_the_json_report(self):
+        _, report = self.translate()
+        path = os.path.join(self.tmpdir, 'Translated_Prune_Graph.tsv')
+        report.save_graph(path)
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual('\t'.join(translate_report.GRAPH_COLUMNS), f.readline().rstrip('\n'))
+        loaded = translate_report.load_graph(path)
+        self.assertEqual([(e.A, e.B, e.source) for e in report.graph], [(e.A, e.B, e.source) for e in loaded])
+        for edge, read in zip(report.graph, loaded):
+            self.assertAlmostEqual(edge.residual_px, read.residual_px, places=3)
+        self.assertNotIn('graph', report.to_dict())
+
+    def test_groups_no_stage_offset_joins_are_linked_at_their_nearest_tiles(self):
+        # The moved column overlaps nothing at its stage position, so no stage offset joins it.
+        layout, report = self.translate()
+        merged = [e for e in report.graph if e.source == 'disconnected-merge']
+        self.assertEqual(1, len(merged))
+        self.assertNotEqual(merged[0].component_A, merged[0].component_B)
+        self.assertTrue(np.isnan(merged[0].weight))
+        self.assertAlmostEqual(0.0, merged[0].residual_px)
+        self.assertEqual(sorted(layout.linked_nodes), sorted((e.A, e.B) for e in report.graph))
 
 
 class TestOffsetsFile(unittest.TestCase):

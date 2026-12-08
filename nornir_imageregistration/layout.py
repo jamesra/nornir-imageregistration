@@ -1520,11 +1520,14 @@ def _generate_combinations(list_of_lists):
                         yield A, B
 
 
-def MergeDisconnectedLayoutsWithOffsets(layout_list, tile_offset_dict=None):
+def MergeDisconnectedLayoutsWithOffsets(layout_list, tile_offset_dict=None,
+                                        used_offset_keys: list[tuple[int, int]] | None = None):
     """Merge multiple layouts into one using optional pairwise tile offsets.
 
     :param layout_list: List of Layout objects to merge; returns None if empty/None.
     :param tile_offset_dict: Optional dict mapping (A, B) pair IDs to [Y, X] offsets.
+    :param used_offset_keys: If given, the keys of tile_offset_dict that placed one layout against another
+        are appended to it (translate's graph file lists them).
     :return: Single merged Layout, or None if layout_list is empty/None or has one element (returns that element).
     """
     if layout_list is None or len(layout_list) == 0:
@@ -1653,6 +1656,8 @@ def MergeDisconnectedLayoutsWithOffsets(layout_list, tile_offset_dict=None):
             error = (B_Pos - A_Pos) - tile_offset
             A_To_B_offset_measures[measured_count, :] = error if tile_layouts[0] is BLayout else -error
             measured_count += 1
+            if used_offset_keys is not None:
+                used_offset_keys.append(offset_key)
 
             # MergeLayoutsWithNodeOffset(ALayout, BLayout, offset_key[0], offset_key[1], tile_offset.offset, Weight=0)
             # print("Merged")
