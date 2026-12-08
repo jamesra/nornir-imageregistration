@@ -354,6 +354,8 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
 
         translated_final_layouts = nornir_imageregistration.layout.BuildLayoutWithHighestWeightsFirst(
             scaled_translated_layout)
+        translated_final_layouts.extend(
+            _unlinked_tile_layouts(tileset, translated_layout, translated_final_layouts))
         # The report's groups, read now: relaxing and merging below move every group into the first layout in place.
         translated_groups = [sorted(int(i) for i in layout.nodes) for layout in translated_final_layouts]
 
@@ -387,6 +389,8 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
 
         # Copy the relaxed layout positions back into the translated layout
         for ID, node in relaxed_layout.nodes.items():
+            if ID not in translated_layout.nodes:
+                continue  # a tile that overlaps nothing; its transform above holds its position
             tnode = translated_layout.nodes[ID]
             tnode.Position = node.Position
 
@@ -435,6 +439,39 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
     # Create a mosaic file using the tile paths and transforms
     relaxed_layout.TranslateToZeroOrigin()
     return relaxed_layout, tileset
+
+
+def _unlinked_tile_layouts(tileset: MosaicTileset, translated_layout: Layout,
+                           layouts: Sequence[Layout]) -> list[Layout]:
+    """A one-tile layout for every tile of *tileset* that is in none of *layouts*.
+
+    BuildLayoutWithHighestWeightsFirst builds layouts from offsets alone, so a tile whose every
+    pair was dropped (no match, weight 0, an error) or that overlaps nothing was in no layout, and
+    ToMosaicTileset left it out of the mosaic. On RC3-v2 section 1506 (r02) that removed 13 of 881
+    tiles without a word. As its own layout, MergeDisconnectedLayoutsWithOffsets places the tile by
+    its stage offsets to its neighbours, as it already places every larger block that no measured
+    offset reaches. The report lists it as a group of its own and its pairs as failed; the graph
+    sidecar lists it as a component with no edges of its own, joined to the rest by its
+    ``stage-merge`` rows (or a ``disconnected-merge`` row when it overlaps nothing).
+
+    :param translated_layout: The measured layout; its node positions follow the relaxed layout.
+    """
+    placed: set[int] = set()
+    for layout in layouts:
+        placed.update(layout.nodes.keys())
+
+    singles: list[Layout] = []
+    for tile_id in sorted(tileset.keys()):
+        if tile_id in placed:
+            continue
+        if translated_layout.Contains(tile_id):
+            position = translated_layout.GetPosition(tile_id)
+        else:
+            position = tileset[tile_id].FixedBoundingBox.Center
+        single = Layout()
+        single.CreateNode(tile_id, position)
+        singles.append(single)
+    return singles
 
 
 class GeneratedTileOverlapsResult(typing.NamedTuple):
