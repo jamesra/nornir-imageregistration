@@ -700,7 +700,8 @@ def _raise_if_missing_main_guard(e: RuntimeError) -> None:
     if _SPAWN_BOOTSTRAP_ERROR_TEXT not in str(e):
         return
     raise RuntimeError(
-        'Assembling more than one tile starts a process pool, and on spawn platforms (Windows, macOS) each worker '
+        'Assembling more than one tile starts a process pool, and with the spawn or forkserver start method '
+        '(Windows, macOS, and Linux since Python 3.14) each worker '
         're-imports the calling script. Put the script\'s top-level code under '
         '`if __name__ == "__main__":` so the workers do not run it again.') from e
 
@@ -717,9 +718,10 @@ def TilesToImageParallel(mosaic_tileset: nornir_imageregistration.MosaicTileset,
     The source-space scale comes from ``mosaic_tileset.image_to_source_space_scale`` (the images' downsample
     factor, e.g. 4); when ``target_space_scale`` is None the output uses its inverse (e.g. 0.25).
 
-    The warps run in a process pool. On platforms that start processes by spawning (Windows, macOS) every worker
-    re-imports the calling script, so a script that calls this must put its top-level code under
-    ``if __name__ == "__main__":``; without it the workers fail with a RuntimeError about the bootstrapping phase.
+    The warps run in a process pool. With the spawn or forkserver start method (Windows, macOS, and Linux since
+    Python 3.14) every worker re-imports the calling script, so a script that calls this must put its top-level code
+    under ``if __name__ == "__main__":``; without it nornir_pools raises ``MissingMainGuardError`` before any worker
+    starts.
     """
     timer = nornir_shared.tasktimer.TaskTimer()
 

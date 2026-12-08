@@ -8,6 +8,9 @@ a stub that raises that error, so the test needs no subprocess.
 from __future__ import annotations
 
 import os
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -65,6 +68,65 @@ class TestMissingMainGuardMessage(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 assemble_tiles.TilesToImageParallel(tileset, pool=_RaisingPool(original))
         self.assertIs(ctx.exception, original)
+
+
+_UNGUARDED_SCRIPT = '''\
+import multiprocessing
+import os
+import sys
+
+import numpy as np
+
+import nornir_imageregistration
+from nornir_imageregistration import assemble_tiles
+from nornir_imageregistration.transforms.rigid import Rigid
+
+multiprocessing.set_start_method('spawn', force=True)
+paths, transforms = [], []
+rng = np.random.default_rng(seed=41)
+for i in range(2):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{i}.png')
+    nornir_imageregistration.SaveImage(path, rng.random((32, 32)).astype(np.float32), bpp=8)
+    paths.append(path)
+    transforms.append(Rigid(target_offset=(0.0, i * 24.0)))
+tileset = nornir_imageregistration.mosaic_tileset.Create(transforms, paths, image_to_source_space_scale=1.0)
+assemble_tiles.TilesToImageParallel(tileset)
+print('ASSEMBLED', flush=True)
+'''
+
+_TIMEOUT_S = 120
+
+
+class TestUnguardedScriptFailsPromptly(unittest.TestCase):
+    """Docs RC round 43: the unguarded script hung until Ctrl+C (multiprocessing.Pool respawned the dying workers)."""
+
+    def test_unguarded_script_exits_with_the_guard_message(self):
+        with tempfile.TemporaryDirectory() as work:
+            script = os.path.join(work, 'script.py')
+            log = os.path.join(work, 'out.txt')
+            with open(script, 'w', encoding='utf-8') as f:
+                f.write(_UNGUARDED_SCRIPT)
+            kwargs: dict = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == 'win32'
+                            else {'start_new_session': True})
+            with open(log, 'w', encoding='utf-8') as out:
+                proc = subprocess.Popen([sys.executable, script], stdout=out, stderr=subprocess.STDOUT, cwd=work,
+                                        **kwargs)
+                try:
+                    code = proc.wait(timeout=_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    if sys.platform == 'win32':
+                        subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True,
+                                       check=False)
+                    else:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    code = None
+            with open(log, encoding='utf-8', errors='replace') as f:
+                text = f.read()
+        self.assertIsNotNone(code, f'script still running after {_TIMEOUT_S} s:\n{text[-2000:]}')
+        self.assertNotEqual(0, code, text)
+        self.assertIn('MissingMainGuardError', text)
+        self.assertIn('if __name__ == "__main__":', text)
 
 
 if __name__ == '__main__':

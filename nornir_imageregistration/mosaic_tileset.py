@@ -286,9 +286,10 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         warp lock. Set ``NORNIR_ASSEMBLE_SERIAL_GPU=1`` to fall back to serial
         ``TilesToImage``.
 
-        The CPU path's process pool re-imports the calling script in every worker on platforms that start processes
-        by spawning (Windows, macOS), so a script that calls this must put its top-level code under
-        ``if __name__ == "__main__":``; without it the workers fail with a RuntimeError about the bootstrapping phase.
+        The CPU path's process pool re-imports the calling script in every worker with the spawn or forkserver start
+        method (Windows, macOS, and Linux since Python 3.14), so a script that calls this must put its top-level code
+        under ``if __name__ == "__main__":``; without it nornir_pools raises ``MissingMainGuardError`` before any
+        worker starts.
 
         :param FixedRegion: Rectangle bounding the region to assemble in target space.
         :param target_space_scale: Scalar for target space; used to downsample the output.
