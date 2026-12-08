@@ -341,6 +341,8 @@ def _build_scaled_transform(
             scaled_transform.Scale(source_space_scale)
             transform = scaled_transform
     else:
+        if not isinstance(base_transform, nornir_imageregistration.transforms.ITransformRelativeScaling):
+            return _rigid_as_scaled_similarity(base_transform, source_space_scale, target_space_scale)
         # One copy takes both scales; copying base_transform again for ScaleFixed dropped ScaleWarped.
         scaled_transform = __CreateScalableTransformCopy(base_transform)
         if source_space_scale != 1.0:
@@ -350,6 +352,29 @@ def _build_scaled_transform(
             scaled_transform.ScaleFixed(target_space_scale)  # type: ignore[attr-defined]
         transform = scaled_transform
     return transform
+
+
+def _rigid_as_scaled_similarity(
+        transform: nornir_imageregistration.ITransform,
+        source_space_scale: float,
+        target_space_scale: float) -> nornir_imageregistration.ITransform:
+    """A rigid transform as a similarity for tile images at source_space_scale drawn at target_space_scale.
+
+    Translated_*.mosaic tiles are rigid and have no separate source and target scale, so a ds64 image from ds16
+    tiles failed on ScaleWarped. With R the rotation and o = T(0): T(p) = R p + o, and the scaled map is
+    p_img -> target * T(p_img / source) = (target / source) R p_img + target * o, a CenteredSimilarity2DTransform
+    centred on the source origin.
+    """
+    transforms = nornir_imageregistration.transforms
+    if not isinstance(transform, transforms.RigidTranslation) or transform.flip_ud:
+        raise ValueError(f"{type(transform).__name__} cannot take different source and target scales")
+    origin = np.asarray(transform.Transform(np.zeros((1, 2), dtype=np.float64)), dtype=np.float64)[0]
+    scaled = transforms.CenteredSimilarity2DTransform(origin * target_space_scale, (0.0, 0.0), transform.angle,
+                                                      target_space_scale / source_space_scale)
+    if transform.MappedBoundingBox is not None:
+        scaled.MappedBoundingBox = nornir_imageregistration.Rectangle.scale_on_origin(transform.MappedBoundingBox,
+                                                                                      source_space_scale)
+    return scaled
 
 
 def _get_scaled_transform_for_tile(

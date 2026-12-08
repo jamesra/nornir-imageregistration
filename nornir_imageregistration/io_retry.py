@@ -8,6 +8,9 @@ fine a moment later, so failing the whole import on the first refusal is wrong
 
 Writes see the same refusals: RC1 BuildTilePyramids on a CIFS mount of storage2 failed 54 tiles of
 one level with EAGAIN while saving them (2026-12-07); the same section built cleanly when rerun.
+The next run of that section failed with ``ECONNABORTED`` (errno 103, "Software caused connection
+abort"): the CIFS client drops and re-establishes its session, so ``ECONNABORTED`` and
+``ECONNRESET`` are retried too.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from typing import TypeVar
 T = TypeVar('T')
 
 #: errno values that mean "try again", not "this file is broken".
-TRANSIENT_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK, errno.EBUSY})
+TRANSIENT_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK, errno.EBUSY, errno.ECONNABORTED, errno.ECONNRESET})
 
 #: Writes retry transient share errors this many times in all, waiting WRITE_BASE_DELAY seconds before the
 #: first retry and doubling: 0.5 + 1 + 2 + 4 + 8 = 15.5 s at most. A write that succeeds waits nothing.

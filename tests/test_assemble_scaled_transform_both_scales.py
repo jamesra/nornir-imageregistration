@@ -51,6 +51,18 @@ class TestBothScales(unittest.TestCase):
                 self.assertEqual(returned_source_scale, source_scale)
                 self._check(scaled, base, source_scale, target_scale)
 
+    def test_rigid_transforms_take_both_scales(self) -> None:
+        """Translated mosaics hold RigidNoRotation tiles; ds64 output from ds16 tiles failed on ScaleWarped."""
+        from nornir_imageregistration.transforms.rigid import Rigid, RigidNoRotation
+        bases = (RigidNoRotation((30.0, -12.0)),
+                 RigidNoRotation((30.0, -12.0), source_rotation_center=(200.0, 150.0)),
+                 Rigid((30.0, -12.0), source_rotation_center=(200.0, 150.0), angle=0.1))
+        for base in bases:
+            for source_scale, target_scale in ((1 / 16, 1 / 64), (0.5, 0.25), (0.25, 0.5), (1.0, 0.25)):
+                with self.subTest(base=type(base).__name__, source_scale=source_scale, target_scale=target_scale):
+                    scaled = assemble_tiles._build_scaled_transform(base, source_scale, target_scale)
+                    self._check(scaled, base, source_scale, target_scale)
+
     def test_base_transform_is_not_modified(self) -> None:
         base = _warped_mesh()
         before = base.points.copy()
