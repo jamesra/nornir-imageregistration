@@ -32,7 +32,10 @@ from numpy.typing import DTypeLike, NDArray
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-from nornir_imageregistration.io_retry import call_with_io_retry
+from nornir_imageregistration.io_retry import (
+    call_with_io_retry,
+    write_with_io_retry,
+)
 
 CRUSH_VERSION = 1
 DEFAULT_CRUSH_K = 2.5
@@ -417,7 +420,9 @@ def shrink_crushed_file(source_path: str, target_path: str, scale: float, source
     held = CrushParams.from_json(source_text) if source_text else source
     shrunk = resample_codes(codes, held, target, (max(1, size[0]), max(1, size[1])))
     del codes
-    save_crushed_png(target_path, shrunk, target, level_chunk_text(source_text, target))
+    chunk_text = level_chunk_text(source_text, target)
+    # Retried when a network share refuses the write for a moment (EAGAIN, EBUSY).
+    write_with_io_retry(target_path, lambda path: save_crushed_png(path, shrunk, target, chunk_text))
 
 
 def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corrected: bool = True) -> str:

@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import bisect
 import errno
+import functools
 import math
 import multiprocessing
 from multiprocessing import shared_memory
@@ -70,6 +71,7 @@ import nornir_shared.files
 import nornir_shared.images
 import nornir_shared.prettyoutput as prettyoutput
 from nornir_imageregistration import ImageLike
+from nornir_imageregistration.io_retry import write_with_io_retry
 from nornir_imageregistration.mmap_metadata import memmap_metadata
 
 # Disable decompression bomb protection since we are dealing with huge images on purpose
@@ -453,7 +455,8 @@ def _ShrinkPillowImageFile(InFile: str, OutFile: str, Scalar: float, **kwargs):
         shrunk_img = img.resize(size=desired_dims, resample=resample)
         del img
 
-        shrunk_img.save(OutFile, **kwargs)
+        # Retried when a network share refuses the write for a moment (EAGAIN, EBUSY).
+        write_with_io_retry(OutFile, functools.partial(shrunk_img.save, **kwargs))
         shrunk_img.close()
         del shrunk_img
 
