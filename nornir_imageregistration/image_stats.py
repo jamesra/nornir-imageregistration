@@ -217,10 +217,33 @@ class ImageStats:
             data = xp.clip(data, self.min, self.max)
             data = xp.rint(data).astype(resolved, copy=False)
         else:
+            # Noise near 0 (images whose min is 0) lands below float16/float32's smallest normal; the cast
+            # warned "underflow encountered in cast" in TEMAlign. Snapped first, the cast is exact there.
+            data = SnapBelowNormalForCast(data, resolved, xp)
             data = data.astype(resolved, copy=False)
             xp.clip(data, self.min, self.max, out=data)
 
         return data
+
+
+def SnapBelowNormalForCast(data: Any, dtype: np.dtype, xp: Any) -> Any:
+    """Round values below *dtype*'s smallest normal onto its subnormal grid, in *data*'s own wider dtype.
+
+    Accepts NumPy or CuPy; ops follow *xp*. The rounding is round-half-even to a multiple of the
+    target's smallest subnormal, which is what the IEEE cast does, and both steps are exact in the
+    wider dtype (power-of-two scaling). So ``SnapBelowNormalForCast(d, t, xp).astype(t)`` equals
+    ``d.astype(t)`` bit for bit, but the cast no longer raises numpy's underflow flag. Returns *data*
+    unchanged when *dtype* is not a narrower float or no value is that small. Modifies *data* in place.
+    """
+    if not np.issubdtype(dtype, np.floating) or np.dtype(dtype).itemsize >= data.dtype.itemsize:
+        return data
+    target = np.finfo(dtype)
+    tiny = xp.abs(data) < target.smallest_normal
+    if not bool(tiny.any()):
+        return data
+    step = float(target.smallest_subnormal)
+    data[tiny] = xp.rint(data[tiny] / step) * step
+    return data
 
 
 def Prune(filenames: str | Sequence[str], MaxOverlap: float | None = None):

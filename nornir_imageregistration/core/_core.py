@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import bisect
 import errno
 import functools
+import logging
 import math
 import multiprocessing
 from multiprocessing import shared_memory
@@ -28,9 +29,9 @@ import numpy as np
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-import nornir_shared.prettyoutput as prettyoutput
+_logger = logging.getLogger(__name__)
 
-# Only show cupy/mkl missing messages once and on the main process
+# Only log the cupy/mkl missing messages once and on the main process. DEBUG: the run header names the compute lib.
 is_main_process = multiprocessing.current_process().name == 'MainProcess'
 __cupy_missing_message_shown = not is_main_process
 __mkl_fft_missing_message_shown = not is_main_process
@@ -44,7 +45,7 @@ except (ModuleNotFoundError, ImportError) as e:
     import nornir_imageregistration.cupyx_thunk as cupyx
 
     if not __cupy_missing_message_shown:
-        prettyoutput.Log('cupy not installed on system - cupy is an optional package that may increase performance')
+        _logger.debug('cupy not installed on system - cupy is an optional package that may increase performance')
         __cupy_missing_message_shown = True
 
 try:
@@ -55,8 +56,8 @@ except (ModuleNotFoundError, ImportError):
     # except (ModuleNotFoundError, ImportError):
 
     if not __mkl_random_missing_message_shown:
-        prettyoutput.Log(
-            'mkl_fft not installed on system - mkl_random is an optional packages that may increase performance')
+        # This branch is reached when cupy.random is missing; mkl_random is never tried (import above is commented).
+        _logger.debug('cupy.random not available on system - random numbers use numpy.random')
         __mkl_random_missing_message_shown = True
 
     import numpy.random as random
