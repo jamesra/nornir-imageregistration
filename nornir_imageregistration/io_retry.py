@@ -27,8 +27,9 @@ T = TypeVar('T')
 TRANSIENT_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK, errno.EBUSY, errno.ECONNABORTED, errno.ECONNRESET})
 
 #: Writes retry transient share errors this many times in all, waiting WRITE_BASE_DELAY seconds before the
-#: first retry and doubling: 0.5 + 1 + 2 + 4 + 8 = 15.5 s at most. A write that succeeds waits nothing.
-WRITE_ATTEMPTS = 6
+#: first retry and doubling: 0.5 + 1 + ... + 32 = 63.5 s at most. A write that succeeds waits nothing. 15.5 s
+#: (6 attempts) was too short for storage2 under load (RC1_Crush sections 4, 6 and 54, 2026-12-08).
+WRITE_ATTEMPTS = 8
 WRITE_BASE_DELAY = 0.5
 
 _logger = logging.getLogger(__name__)
