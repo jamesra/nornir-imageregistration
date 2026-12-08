@@ -64,6 +64,15 @@ class TestTiles(setup_imagetest.ImageTestBase):
 
         self.ExamineBrightfieldShading(ShadedImagePath, ShadingReferencePath)
 
+    def testBrightfieldShadingWithoutImageMagick(self):
+        """GitHub runners have no ImageMagick: GetImageBpp returns None and the bit depth comes from Pillow."""
+        from unittest import mock
+
+        ShadedImagePath = self.GetImagePath("CorrectionA_Tile.png")
+        with mock.patch.object(tiles.nornir_shared.images, 'GetImageBpp', return_value=None):
+            self.assertEqual(tiles._image_bpp(ShadedImagePath), 8)
+            self.ExamineBrightfieldShading(ShadedImagePath, self.GetImagePath("CorrectionA_Shading.png"))
+
     def ExamineBrightfieldShading(self, ShadedImagePath, ShadingReferencePath):
 
         self.assertTrue(os.path.exists(ShadedImagePath))

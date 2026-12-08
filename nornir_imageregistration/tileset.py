@@ -21,6 +21,30 @@ except ImportError:
 import nornir_imageregistration
 import nornir_pools
 import nornir_shared.images
+from PIL import Image
+
+from nornir_imageregistration.pillow_helpers import _try_read_bpp_from_pillow_mode
+
+#: Bits per channel of Pillow modes that do not name it ('I;16' does).
+_PILLOW_MODE_BPP = {'1': 1, 'L': 8, 'P': 8, 'LA': 8, 'RGB': 8, 'RGBA': 8, 'I': 32, 'F': 32}
+
+
+def _image_bpp(path: str) -> int:
+    """Bits per pixel of the image at ``path``: ImageMagick's ``identify``, else the Pillow mode.
+
+    Without ImageMagick (the GitHub runners), ``GetImageBpp`` returns None and the shade correction failed on
+    ``1 << None``.
+    """
+    bpp = nornir_shared.images.GetImageBpp(path)
+    if bpp is not None:
+        return bpp
+    with Image.open(path) as im:
+        bpp = _try_read_bpp_from_pillow_mode(im)
+        if bpp is None:
+            bpp = _PILLOW_MODE_BPP.get(im.mode)
+    if bpp is None:
+        raise ValueError(f"Cannot tell the bits per pixel of {path}")
+    return bpp
 
 
 # from nornir_imageregistration.files.mosaicfile import MosaicFile
@@ -151,7 +175,7 @@ def __CorrectBrightfieldShadingOneImage(input_fullpath, output_fullpath, imagesc
 def __CorrectBrightfieldShading(imagepaths, shadeimage, outputpath, bpp=None):
     outputPaths = []
     if bpp is None:
-        bpp = nornir_shared.images.GetImageBpp(imagepaths[0])
+        bpp = _image_bpp(imagepaths[0])
 
     # max_pixel_value = ((1 << bpp) - 1)
     # nshadeimage = shadeimage - shadeimage.min()
@@ -221,7 +245,7 @@ def __CorrectBrightfieldShading(imagepaths, shadeimage, outputpath, bpp=None):
 def __CorrectDarkfieldShading(imagepaths, shadeimage, outputpath, bpp=None):
     outputPaths = []
     if bpp is None:
-        bpp = nornir_shared.images.GetImageBpp(imagepaths[0])
+        bpp = _image_bpp(imagepaths[0])
 
     for imagepath in imagepaths:
         image = nornir_imageregistration.LoadImage(imagepath)
