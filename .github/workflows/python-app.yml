@@ -66,7 +66,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/ci-testdata
-        key: ci-testdata-v1
+        key: ci-testdata-v2
 
     - name: Download CI fixture zip (cache miss)
       if: steps.fixture-cache.outputs.cache-hit != 'true'
@@ -77,11 +77,11 @@ jobs:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       shell: bash
       run: |
-        gh release download ci-testdata-v1 \
+        gh release download ci-testdata-v2 \
           --repo jamesra/nornir-imageregistration \
-          --pattern "ci-testdata-v1.zip" \
+          --pattern "ci-testdata-v2.zip" \
           --dir "${{ github.workspace }}"
-        unzip -q "${{ github.workspace }}/ci-testdata-v1.zip" \
+        unzip -q "${{ github.workspace }}/ci-testdata-v2.zip" \
           -d "${{ github.workspace }}/ci-testdata"
 
     - name: Stage CI fixtures into TESTINPUTPATH (Unix)
@@ -148,7 +148,7 @@ jobs:
         tests/transforms/test_transforms.py
         tests/views/test_showgrayscale.py
 
-    - name: Run B-class unit tests (requires ci-testdata-v1 fixture pack)
+    - name: Run B-class unit tests (requires ci-testdata-v2 fixture pack)
       if: steps.fixture-cache.outputs.cache-hit == 'true' || steps.fixture-download.outcome == 'success'
       run: >
         python -m pytest -q

@@ -6,18 +6,18 @@ staging tree, then zips them.
 
 Usage::
 
-    python tests/fixtures/build_ci_testdata.py [--out ci-testdata-v1.zip]
+    python tests/fixtures/build_ci_testdata.py [--out ci-testdata-v2.zip]
 
 After running, upload the zip as a GitHub Release asset on the
 nornir-imageregistration repository::
 
-    gh release create ci-testdata-v1 ci-testdata-v1.zip \\
+    gh release create ci-testdata-v2 ci-testdata-v2.zip \\
       --repo jamesra/nornir-imageregistration \\
-      --title "CI test fixtures v1" \\
+      --title "CI test fixtures v2" \\
       --notes "B-class image fixtures for GitHub Actions CI (200 MB budget)"
 
-Then ensure the ``key: ci-testdata-v1`` value in all affected workflow yml
-files matches the release tag.  To update fixtures, bump to ``ci-testdata-v2``
+Then ensure the ``key: ci-testdata-v2`` value in all affected workflow yml
+files matches the release tag.  To update fixtures, bump to the next ``ci-testdata-vN``
 (etc.) in both the release tag and workflow cache keys.
 """
 from __future__ import annotations
@@ -50,7 +50,9 @@ IMAGES: list[tuple[str, bool]] = [
     ("CorrectionB_Shading.png", False),
     # SliceToSliceBrute / registration (test_SliceToSliceBrute.py)
     ("0017_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8.png", False),
-    ("0017_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8_Flipped.png", True),
+    # The name the WithFlip tests open (WarpedImagePathFlipped); listed as optional "_Flipped.png" in v1,
+    # which matched nothing, so v1 shipped without it and those three tests failed "Missing test input".
+    ("0017_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8_FlippedUD.png", False),
     ("0017_TEM_Leveled_mask__feabinary_Cel64_Mes8_sp4_Mes8.png", False),
     ("mini_TEM_Leveled_image__feabinary_Cel64_Mes8_sp4_Mes8.png", False),
     ("mini_TEM_Leveled_mask__feabinary_Cel64_Mes8_sp4_Mes8.png", False),
@@ -228,12 +230,14 @@ def build(testinput: Path, out_zip: Path) -> None:
                     zf.write(f, f.relative_to(stage))
 
         zip_mb = out_zip.stat().st_size / (1024 * 1024)
-        print(f"Compressed zip:            {zip_mb:.1f} MB  →  {out_zip}")
+        # ASCII only: a Windows console (cp1252) raised UnicodeEncodeError on an arrow here, after the zip was written.
+        print(f"Compressed zip:            {zip_mb:.1f} MB  ->  {out_zip}")
         print()
+        tag = out_zip.stem  # the release tag is the zip's name, e.g. ci-testdata-v2
         print("Upload to GitHub Release with:")
-        print(f"  gh release create ci-testdata-v1 {out_zip} \\")
+        print(f"  gh release create {tag} {out_zip} \\")
         print(f"    --repo jamesra/nornir-imageregistration \\")
-        print(f"    --title 'CI test fixtures v1' \\")
+        print(f"    --title 'CI test fixtures {tag.rsplit('-', 1)[-1]}' \\")
         print(f"    --notes 'B-class image fixtures for GitHub Actions CI'")
 
 
@@ -247,8 +251,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--out",
-        default="ci-testdata-v1.zip",
-        help="Output zip path (default: ci-testdata-v1.zip in CWD).",
+        default="ci-testdata-v2.zip",
+        help="Output zip path (default: ci-testdata-v2.zip in CWD).",
     )
     args = parser.parse_args()
 

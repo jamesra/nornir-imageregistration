@@ -175,8 +175,8 @@ def __CorrectBrightfieldShading(imagepaths, shadeimage, outputpath, bpp=None):
         t.output_fullpath = outputFilename  # type: ignore[reportAttributeAccessIssue]
         # The task was never collected, so the wait loop below could not run and the results
         # were gathered from the submit loop instead. Harmless on the serial pool this uses --
-        # SerialPool.add_task calls the worker inline, so the file is written and any failure
-        # raises before add_task returns -- but it made the pool choice load bearing in a way
+        # SerialPool.add_task calls the worker inline, so the file is written before add_task
+        # returns (a failure is kept on the task for wait_return) -- but it made the pool choice load bearing in a way
         # nothing recorded: swapping in a thread or process pool would have returned before the
         # files existed, and appending the task without also removing the submit-loop append
         # would have returned every path twice. (#105)
@@ -206,9 +206,12 @@ def __CorrectBrightfieldShading(imagepaths, shadeimage, outputpath, bpp=None):
         #         del correctedimage
 
     # Popped in submission order, so outputPaths keeps the order of imagepaths.
+    # wait_return, not wait: SerialPool keeps a worker's exception on the task and only wait_return
+    # re-raises it (C13-B010), so wait() let a failed correction through to the bare assert below
+    # with the real error lost (CI run 47944785549).
     while len(tasks) > 0:
         t = tasks.pop(0)
-        t.wait()
+        t.wait_return()
         outputPaths.append(t.output_fullpath)
         assert (os.path.exists(t.output_fullpath))
 
