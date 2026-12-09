@@ -27,6 +27,10 @@ Guards:
 - overlaps with a very large ratio (a dim tile against a bright one) count for less in the solve, and a rejected overlap
   is blamed on the tile with fewer agreeing overlaps, so a dying beam's dim tiles do not drag their bright neighbours off;
 - a dim tile, or block of tiles, left without consensus overlaps takes its level from its own overlaps (RC1 120);
+- a tile or block that hangs on a single accepted overlap with a gain step above ``LARGE_STEP_LOG_RATIO`` is treated as
+  detached, and a detached block scattered over the capture takes a large step from its overlaps only when it is
+  clearly dim: content that changes between exposures (RC3 1217: film reading 0.53x in some tiles) belongs to a place,
+  not to a run of exposures, and is not a gain;
 - the section's median gain is anchored at 1.
 
 Strip positions come from the mosaic's tile placements (any ``.mosaic``: ``Stage``, ``Translated_*`` or ``Grid_*``;
@@ -269,8 +273,42 @@ def _largest_component(n: int, a: NDArray, b: NDArray) -> NDArray:
     return np.flatnonzero(label == int(np.argmax(np.bincount(label, minlength=count))))
 
 
+def _cut_unconfirmed_steps(x: NDArray, n: int, i_idx: NDArray, j_idx: NDArray, weight: NDArray) -> NDArray:
+    """
+    ``weight`` with the accepted overlaps that alone hold a tile or block at a large gain step set to 0.
+
+    An overlap is cut when the solved gains step across it by more than ``LARGE_STEP_LOG_RATIO`` and no other accepted
+    overlap joins its two sides (a bridge): a tile or block hanging on one overlap has residual 0 on it whatever its
+    ratio, so nothing confirms the step. What it held is then placed like any detached set. A step that several
+    overlaps agree on (a resumed pass's seam, a dim tile's four sides) is kept, and so are all solved gains on the main
+    body: an accepted overlap agrees with them.
+    """
+    weight = weight.copy()
+    candidates = [int(k) for k in np.flatnonzero((weight > 0) & (np.abs(x[j_idx] - x[i_idx]) > LARGE_STEP_LOG_RATIO))]
+    cut = True
+    while candidates and cut:
+        cut = False
+        for k in list(candidates):
+            others = (weight > 0) & (np.arange(len(weight)) != k)
+            _, label = scipy.sparse.csgraph.connected_components(scipy.sparse.coo_matrix(
+                (np.ones(int(others.sum())), (i_idx[others], j_idx[others])), shape=(n, n)), directed=False)
+            if label[i_idx[k]] != label[j_idx[k]]:
+                weight[k] = 0.0
+                candidates.remove(k)
+                cut = True
+    return weight
+
+
+def _one_capture_run(members: NDArray, capture_pos: NDArray) -> bool:
+    """Whether a set of two or more tiles was captured as one stretch: its tiles fill at least half of the capture
+    positions from its first to its last (tiles without overlaps, such as blank resin, may sit in between)."""
+    pos = capture_pos[members]
+    pos = pos[np.isfinite(pos)]
+    return len(pos) >= 2 and len(pos) >= (float(pos.max()) - float(pos.min()) + 1) / 2
+
+
 def _place_detached_blocks(x: NDArray, n: int, ids: Sequence[int], i_idx: NDArray, j_idx: NDArray, c_idx: NDArray,
-                           d: NDArray, weight: NDArray, temporal: NDArray) -> list[int]:
+                           d: NDArray, weight: NDArray, temporal: NDArray, capture_pos: NDArray) -> list[int]:
     """
     Set the level of each set of tiles that the surviving overlaps do not connect to the main body, in place in ``x``.
 
@@ -279,9 +317,15 @@ def _place_detached_blocks(x: NDArray, n: int, ids: Sequence[int], i_idx: NDArra
     overlaps that were rejected: a dim set (RC1 120: the tail of a dying beam) disagrees with the consensus because it
     is dim, and each of those overlaps still measures how dim. The set is moved by the median shift that makes its
     overlaps with the placed tiles agree, accepted when at least two overlaps agree to within ``_BLOCK_SPREAD`` (log
-    units), and, for a single tile, only when that tile is clearly dim (``DIM_FALLBACK_MAX_GAIN``: a misplaced tile
-    compares unrelated tissue and gives ratios near 1). A tile or set that cannot be placed that way is moved to its
-    capture-order neighbours' median level. Returns the ids of the tiles that were moved by their overlaps.
+    units). A set captured as one stretch (``_one_capture_run``: a resumed pass, a dying beam) is moved to any level
+    that way. A single tile is moved only when it comes out clearly dim (``DIM_FALLBACK_MAX_GAIN``), and a set scattered
+    over the capture only when it comes out clearly dim or within ``LARGE_STEP_LOG_RATIO`` of the neighbours its
+    overlaps compare it with. A gain belongs to the exposures, which run in capture order; content belongs to a place.
+    A misplaced tile compares unrelated tissue and gives ratios near 1, and content that changed between exposures can
+    give a consistent ratio of 0.5 at one place (RC3 1217: tiles 388-389, 408-409 and 425-426, three separate capture
+    runs over a film that read 0.52-0.55x of what the tiles captured next to them saw at the same place). A tile or set
+    that cannot be placed that way is moved to its capture-order neighbours' median level. Returns the ids of the tiles
+    that were moved by their overlaps.
     """
     used = weight > 0
     count, label = scipy.sparse.csgraph.connected_components(
@@ -300,6 +344,7 @@ def _place_detached_blocks(x: NDArray, n: int, ids: Sequence[int], i_idx: NDArra
         for c in list(pending):
             members = np.flatnonzero(label == c)
             shifts: list[float] = []
+            others: list[int] = []
             for t in members:
                 for k in touching[int(t)]:
                     i, j = int(i_idx[k]), int(j_idx[k])
@@ -308,12 +353,17 @@ def _place_detached_blocks(x: NDArray, n: int, ids: Sequence[int], i_idx: NDArra
                         continue
                     # d = x_j - x_i + shading: the shift that makes this overlap agree
                     shifts.append(float(x[other] - x[t] + (d[k] - x[c_idx[k]] if other == i else x[c_idx[k]] - d[k])))
+                    others.append(other)
             if len(shifts) < 2:
                 continue
             shift = float(np.median(shifts))
             spread = float(np.median(np.abs(np.asarray(shifts) - shift)))
             level = float(np.median(x[members])) + shift
-            if spread > _BLOCK_SPREAD or (len(members) == 1 and np.exp(level - np.median(x[:n][placed])) >= DIM_FALLBACK_MAX_GAIN):
+            if spread > _BLOCK_SPREAD:
+                continue
+            if not _one_capture_run(members, capture_pos) and \
+                    np.exp(level - np.median(x[:n][placed])) >= DIM_FALLBACK_MAX_GAIN and \
+                    (len(members) == 1 or abs(level - float(np.median(x[others]))) > LARGE_STEP_LOG_RATIO):
                 continue
             x[members] += shift
             placed[members] = True
@@ -348,6 +398,17 @@ _LEVERAGE_LOG_RATIO = 2.0
 
 #: Largest median disagreement (log units) among a detached set's own overlaps for its level to be taken from them.
 _BLOCK_SPREAD = 0.5
+
+#: A gain step (log units; 0.5 is a factor of 1.65) that one accepted overlap alone may not set (see
+#: :func:`_cut_unconfirmed_steps`). Beam drift between neighbours is a few percent and RC2's white stripe 20-35%
+#: (0.2-0.43). A larger step is a resumed pass or a dying beam (one stretch of the capture), a dim tile (agreed by all its
+#: sides), or content that changed between the two exposures. RC3 1217: film around a hole read about 25k counts in
+#: tiles 388-389, 408-409 and 425-426 and 47k in the tiles captured next to them (0.52-0.55x on every overlap of that
+#: region), while tiles 410 and 424 matched their tissue neighbours to 3-7% on their other strips. The block hung on one
+#: accepted overlap, 426-427 at 3.3x (426's specimen edge against 427's film), with residual 0 whatever its ratio: the
+#: solve set the block to 0.33 and, through the capture-order ties, 424 to 0.33 and 410 and 416-423 to 0.45-0.64; their
+#: film and tissue clipped when divided.
+LARGE_STEP_LOG_RATIO = 0.5
 
 #: Capture-order tiles per shading window when the solve models a shading drift (see :func:`solve_tile_gains`).
 SHADING_WINDOW_TILES = 100
@@ -440,6 +501,8 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
     if capture_order is not None:
         ordered = [index[t] for t in capture_order if t in index]
         temporal = np.array(list(itertools.pairwise(ordered)), dtype=np.int64).reshape(-1, 2)
+    capture_pos = np.full(n, np.nan)
+    capture_pos[ordered] = np.arange(len(ordered))
 
     trend_terms: list[NDArray] = []
     if positions is not None:
@@ -556,8 +619,6 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
     if positions is not None and len(ordered) >= 2 * SHADING_WINDOW_TILES and \
             _shading_drift(history, converged, len(meas)):
         n_windows = max(2, int(round(len(ordered) / SHADING_WINDOW_TILES)))
-        capture_pos = np.full(n, np.nan)
-        capture_pos[ordered] = np.arange(len(ordered))
         tile_window = np.full(n, -1, dtype=np.int64)
         tile_window[ordered] = np.minimum(np.arange(len(ordered)) * n_windows // len(ordered), n_windows - 1)
         pair_time = np.nanmean(np.stack([capture_pos[i_idx], capture_pos[j_idx]]), axis=0) if len(meas) else np.zeros(0)
@@ -570,12 +631,13 @@ def solve_tile_gains(measurements: Sequence[OverlapMeasurement], tile_ids: Itera
         else:
             n_windows = 1
 
+    weight = _cut_unconfirmed_steps(x, n, i_idx, j_idx, weight)
     used = weight > 0
     with_pairs = set(i_idx[used].tolist()) | set(j_idx[used].tolist())
     anchor_set = sorted(with_pairs) or list(range(n))
     estimated: list[int] = []
     if with_pairs:
-        estimated = _place_detached_blocks(x, n, ids, i_idx, j_idx, c_idx, d, weight, temporal)
+        estimated = _place_detached_blocks(x, n, ids, i_idx, j_idx, c_idx, d, weight, temporal, capture_pos)
         main = _largest_component(n, i_idx[used], j_idx[used])
         anchor = float(np.median(x[:n][main]))
     else:

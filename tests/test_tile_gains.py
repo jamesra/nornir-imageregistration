@@ -70,6 +70,19 @@ class TestTileGains(unittest.TestCase):
         self.assert_relative_gains(result, detrend(placements, {t: gain(t, 0, 0) for t in tiles}), tolerance=0.01)
         self.assertEqual(result.pairs_rejected, 0)
 
+    def test_resume_step_beyond_the_large_step_limit_is_recovered(self):
+        """A pass that resumes at 0.45x (a step above LARGE_STEP_LOG_RATIO) is one stretch of the capture: its step is
+        a gain and is corrected, unlike the same step at one place over several capture runs (RC3 1217)."""
+        rows, cols = 6, 8
+        half = rows * cols // 2
+
+        def gain(t, r, c):
+            return 1.0 if t < half else 0.45
+
+        placements, tiles = make_section(rows, cols, gain)
+        result = tile_gains.compute_tile_gains(placements, tiles.__getitem__, 1, low=50, high=1e9)
+        self.assert_relative_gains(result, detrend(placements, {t: gain(t, 0, 0) for t in tiles}), tolerance=0.01)
+
     def test_resume_step_on_a_wide_section(self):
         """On a section as wide as RC2's (32 columns) the seam keeps nearly all of its step."""
         rows, cols = 4, 32
@@ -232,6 +245,40 @@ def _measurements_from_fixture(path: str):
     ids = [int(t) for t in z['ids']]
     centres = {t: (float(y), float(x)) for t, y, x in zip(ids, z['centre_y'], z['centre_x'])}
     return measurements, ids, centres
+
+
+class TestContentChangeIsNotAGain(unittest.TestCase):
+    """RC3 1217 (overlaps from its raw tiles, as ImportIDoc measured them on nornir 1.7.45). Film around a hole read
+    about 25k counts in tiles 388-389, 408-409 and 425-426 (three separate capture runs) and 47k in the tiles captured
+    next to them, at the same place (0.52-0.55x on every overlap of that region), while tiles 410 and 424 matched their
+    tissue neighbours to 3-7% on their other strips. The block hung on one accepted overlap, 426-427 at 3.3x (426's
+    specimen edge against 427's film), and tile 416 on one, 416-408: the solve set the block to 0.33 and, through the
+    capture-order ties, 424 to 0.33 and 410 and 416-423 to 0.45-0.64. Divided by those, their film and tissue clipped."""
+
+    FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'rc3_1217_overlaps.npz')
+    FILM = (388, 389, 408, 409, 425, 426)
+    DRAGGED = (410, 416, 417, 418, 419, 420, 421, 422, 423, 424)
+
+    @classmethod
+    def setUpClass(cls):
+        measurements, ids, centres = _measurements_from_fixture(cls.FIXTURE)
+        cls.result = tile_gains.solve_tile_gains(measurements, ids, capture_order=ids, positions=centres)
+        z = np.load(cls.FIXTURE)
+        cls.before = {int(t): float(g) for t, g in zip(z['ids'], z['gains_1745'])}
+
+    def test_the_film_tiles_and_the_dragged_tiles_stay_at_their_neighbours_level(self):
+        gains = self.result.gains
+        for tile in self.FILM + self.DRAGGED:
+            self.assertTrue(0.9 < gains[tile] < 1.15, f"tile {tile}: {gains[tile]:.4g} (was {self.before[tile]:.3g})")
+
+    def test_the_rest_of_the_section_is_unchanged(self):
+        """Every other tile keeps its 1.7.45 gain (measured: all scaled by the same 0.99982, the median anchor) and the
+        fit stays as tight. That includes
+        tile 248 at 0.52: four overlaps on all four sides agree on it (0.51-0.59), as for a single dim exposure."""
+        others = [t for t in self.before if t not in self.FILM + self.DRAGGED]
+        change = max(abs(np.log(self.result.gains[t] / self.before[t])) for t in others)
+        self.assertLess(change, 0.001)
+        self.assertLess(self.result.residual_mad, 0.0013)  # 1.7.45: 0.00117
 
 
 class TestShadingDrift(unittest.TestCase):
