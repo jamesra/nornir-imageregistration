@@ -133,6 +133,43 @@ def test_shrink_retries_eagain_on_the_write(tmp_path, monkeypatch):
     assert sorted(os.listdir(tmp_path)) == ['shrunk.png', 'source.png']
 
 
+def _eagain_on_opens(monkeypatch, source: str, failures: int) -> dict:
+    """Make the first *failures* ``Image.open`` calls of *source* raise EAGAIN (RC1_Crush 228, 2026-12-09)."""
+    real_open = Image.open
+    calls = {'failed': 0}
+
+    def open_(fp, *args, **kwargs):
+        if isinstance(fp, str) and fp == source and calls['failed'] < failures:
+            calls['failed'] += 1
+            raise OSError(errno.EAGAIN, 'Resource temporarily unavailable')
+        return real_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(Image, 'open', open_)
+    return calls
+
+
+def test_shrink_retries_eagain_on_the_source_read(tmp_path, monkeypatch):
+    source = str(tmp_path / 'source.png')
+    Image.fromarray(np.zeros((16, 16), dtype=np.uint8)).save(source)
+    target = str(tmp_path / 'shrunk.png')
+    calls = _eagain_on_opens(monkeypatch, source, failures=1)
+    nornir_imageregistration.Shrink(source, target, 0.5)
+    assert calls['failed'] == 1
+    with Image.open(target) as img:
+        assert img.size == (8, 8)
+
+
+def test_shrink_crushed_file_retries_eagain_on_the_source_read(tmp_path, monkeypatch):
+    params = noise_crush.CrushParams(k=1.0, step=4, sigma=2.0, offset=0, bits=8, source_dtype='uint16')
+    source = str(tmp_path / 'source.png')
+    noise_crush.save_crushed_png(source, np.full((16, 16), 7, dtype=np.uint8), params)
+    target = str(tmp_path / 'shrunk.png')
+    calls = _eagain_on_opens(monkeypatch, source, failures=2)
+    noise_crush.shrink_crushed_file(source, target, 0.5, params, params)
+    assert calls['failed'] == 2
+    assert noise_crush.read_crush_params(target) is not None
+
+
 def test_shrink_crushed_file_retries_eagain_on_the_write(tmp_path, monkeypatch):
     params = noise_crush.CrushParams(k=1.0, step=4, sigma=2.0, offset=0, bits=8, source_dtype='uint16')
     source = str(tmp_path / 'source.png')

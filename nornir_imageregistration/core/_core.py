@@ -72,7 +72,7 @@ import nornir_shared.files
 import nornir_shared.images
 import nornir_shared.prettyoutput as prettyoutput
 from nornir_imageregistration import ImageLike
-from nornir_imageregistration.io_retry import write_with_io_retry
+from nornir_imageregistration.io_retry import WRITE_ATTEMPTS, WRITE_BASE_DELAY, call_with_io_retry, write_with_io_retry
 from nornir_imageregistration.mmap_metadata import memmap_metadata
 
 # Disable decompression bomb protection since we are dealing with huge images on purpose
@@ -441,25 +441,27 @@ def _ShrinkPillowImageFile(InFile: str, OutFile: str, Scalar: float, **kwargs):
         if Scalar < 1.0:
             resample = Image.Resampling.LANCZOS
 
-    with Image.open(InFile, mode='r') as img:
-        if 'pnginfo' not in kwargs and str(OutFile).lower().endswith('.png'):
+    def read_and_resize() -> tuple[Image.Image, str | None]:
+        """Read *InFile* and resize it; the whole read is retried, so a partial decode is never kept."""
+        with Image.open(InFile, mode='r') as img:
             crush_text = img.info.get(nornir_imageregistration.noise_crush.PNG_TEXT_KEY)
-            if crush_text:
-                # A shrunk crushed tile holds the same codes, so it keeps the crush parameters.
-                kwargs['pnginfo'] = PngInfo()
-                kwargs['pnginfo'].add_text(nornir_imageregistration.noise_crush.PNG_TEXT_KEY, crush_text)
+            dims = np.asarray(img.size).astype(dtype=np.float32, copy=False)
+            desired_dims = np.around(dims * Scalar).astype(dtype=np.int64)
+            return img.resize(size=desired_dims, resample=resample), crush_text
 
-        dims = np.asarray(img.size).astype(dtype=np.float32, copy=False)
-        desired_dims = dims * Scalar
-        desired_dims = np.around(desired_dims).astype(dtype=np.int64)
+    # The source read retries transient share errors on the write schedule, as the write does (RC1_Crush 228,
+    # 2026-12-09: EAGAIN reading level-001 tiles failed level 002).
+    shrunk_img, crush_text = call_with_io_retry(read_and_resize, attempts=WRITE_ATTEMPTS,
+                                                base_delay=WRITE_BASE_DELAY, description=f'read of {InFile}')
+    if crush_text and 'pnginfo' not in kwargs and str(OutFile).lower().endswith('.png'):
+        # A shrunk crushed tile holds the same codes, so it keeps the crush parameters.
+        kwargs['pnginfo'] = PngInfo()
+        kwargs['pnginfo'].add_text(nornir_imageregistration.noise_crush.PNG_TEXT_KEY, crush_text)
 
-        shrunk_img = img.resize(size=desired_dims, resample=resample)
-        del img
-
-        # Retried when a network share refuses the write for a moment (EAGAIN, EBUSY).
-        write_with_io_retry(OutFile, functools.partial(shrunk_img.save, **kwargs))
-        shrunk_img.close()
-        del shrunk_img
+    # Retried when a network share refuses the write for a moment (EAGAIN, EBUSY).
+    write_with_io_retry(OutFile, functools.partial(shrunk_img.save, **kwargs))
+    shrunk_img.close()
+    del shrunk_img
 
     return None
 

@@ -33,6 +33,8 @@ from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from nornir_imageregistration.io_retry import (
+    WRITE_ATTEMPTS,
+    WRITE_BASE_DELAY,
     call_with_io_retry,
     write_with_io_retry,
 )
@@ -412,11 +414,17 @@ def shrink_crushed_file(source_path: str, target_path: str, scale: float, source
     *source*. The output size is the source size times *scale*, rounded, as ``nornir_imageregistration.Shrink``.
     Its chunk is the source's, with *target*'s parameters (:func:`level_chunk_text`). Top-level and picklable for
     process pools. Host-only: file I/O.
+
+    The source read retries transient share errors on the write schedule (``io_retry``): RC1_Crush 228 on storage2,
+    2026-12-09, failed level 002 on EAGAIN reading four level-001 tiles.
     """
-    with Image.open(source_path) as im:
-        source_text = getattr(im, 'text', {}).get(PNG_TEXT_KEY)
-        codes = np.asarray(im)
-        size = (round(im.size[0] * scale), round(im.size[1] * scale))
+    def read_source() -> tuple[str | None, NDArray, tuple[int, int]]:
+        with Image.open(source_path) as im:
+            return (getattr(im, 'text', {}).get(PNG_TEXT_KEY), np.asarray(im),
+                    (round(im.size[0] * scale), round(im.size[1] * scale)))
+
+    source_text, codes, size = call_with_io_retry(read_source, attempts=WRITE_ATTEMPTS, base_delay=WRITE_BASE_DELAY,
+                                                  description=f'read of {source_path}')
     held = CrushParams.from_json(source_text) if source_text else source
     shrunk = resample_codes(codes, held, target, (max(1, size[0]), max(1, size[1])))
     del codes
