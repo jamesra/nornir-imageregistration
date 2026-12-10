@@ -14,9 +14,10 @@ review question q001335 ("clipped-deg2", 2026-12-09):
 3. A **degree-2 2D polynomial** (all x^i y^j, i + j <= 2, x and y in [-1, 1] over the tile) is fitted by least squares
    to the clipped mean block-averaged on a ``FIT_GRID`` x ``FIT_GRID`` grid. The shade field is that surface divided
    by its mean: :attr:`ShadeField.coefficients`, in :data:`TERMS` order.
-4. The check is the surface's range (max - min) in crush quanta; a section above :data:`FLAG_RANGE_QUANTA` is flagged
-   (RC3-v2: clean sections 0.6-1.0 q, camera-artifact sections 3.8-5.6 q, q001335). Below :data:`MIN_TILES` tiles the
-   mean is tissue, not shading, and nothing is measured.
+4. The check is the surface's range (max - min) in crush quanta (the section's level-1 step,
+   ``noise_crush.shading_quantum``); a section above :data:`FLAG_RANGE_QUANTA` is flagged (RC3-v2: clean sections
+   0.6-1.0 q, camera-artifact sections 3.8-5.6 q, q001335). Below :data:`MIN_TILES` tiles the mean is tissue, not
+   shading, and nothing is measured.
 
 Why reductions and not the tiles: the field is a smooth degree-2 surface fitted on a 64 x 64 grid, so per-pixel
 clipping at the tile's own resolution buys nothing (validated against RC3's per-pixel method at downsample 4 on a
@@ -55,7 +56,8 @@ FIT_GRID = 64
 TERMS: tuple[tuple[int, int], ...] = ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2))
 #: Fewer tiles than this: the per-pixel mean is tissue, not shading (plan, "Check and flag").
 MIN_TILES = 50
-#: A surface whose range exceeds this many crush quanta (at downsample 4) is flagged (q001335: "about 2 q").
+#: A surface whose range exceeds this many crush quanta is flagged (q001335: "about 2 q"). The quantum is the section's
+#: level-1 step (``noise_crush.shading_quantum``), the unit RC3's round-3 measurements were made in.
 FLAG_RANGE_QUANTA = 2.0
 #: Pixels per axis of the grid the surface is evaluated on for its range and box ratios (RC3 used 1024: level 4).
 EVAL_SIZE = 1024
@@ -136,7 +138,7 @@ class ShadeField:
     version: int = FIELD_VERSION
 
     def range_quanta(self, quantum: float) -> float:
-        """The surface's range in crush quanta of ``quantum`` counts."""
+        """The surface's range in crush quanta of ``quantum`` counts (``noise_crush.shading_quantum``)."""
         return self.range_counts / float(quantum)
 
     def flagged(self, quantum: float) -> bool:

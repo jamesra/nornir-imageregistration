@@ -5,10 +5,10 @@ import threading
 
 import numpy as np
 import pytest
-from nornir_imageregistration import tile_shading
+from nornir_imageregistration import noise_crush, tile_shading
 
 LEVEL = 22000.0  # counts, about RC3-v2 1103 at level 4
-Q = 373.0  # RC3-v2 1103's level-4 crush step, counts
+Q = 373.0  # RC3-v2 1103's crush quantum (its level-1 step; its level-4 tiles held level-1 codes), counts
 SIZE = 256
 TILES = 80
 # A 1112-like vertical ramp (top about 0.96, bottom about 1.035 of the centre) with a slight horizontal bow.
@@ -74,7 +74,7 @@ def _rc3_profile(top: float, bottom: float) -> tuple[float, ...]:
     return (1.0, 0.0, a, 0.0, 0.0, b)
 
 
-# RC3-v2's degree-2 measurements (q001335, level 4, q = 373 counts): top / bottom vs centre, range in quanta.
+# RC3-v2's degree-2 measurements (q001335, level-4 tiles, q = 373 counts): top / bottom vs centre, range in quanta.
 RC3_SECTIONS = {1103: (0.973, 1.024, 3.8), 1112: (0.960, 1.035, 5.6), 1148: (1.003, 0.994, 1.0)}
 
 
@@ -182,3 +182,39 @@ def test_field_round_trips_through_json_form():
     assert tile_shading.ShadeField.from_dict(field.to_dict()) == field
     text = field.coefficients_text()
     assert tile_shading.max_difference(tile_shading.parse_coefficients(text), field.coefficients) < 1e-5
+
+
+# RC3-v2's crush tables (2026-12-10, read from the filters and their level-4 tiles): section -> (sigma, level-1
+# CrushStep, level-4 chunk step, level-4 chunk offset); k = 2.5 everywhere. 1062 and 1160 were re-imported under the
+# level rule (their level-4 chunks hold about k * sigma / 4); 1102, 1112 and 1148 were built before it (their level-4
+# chunks hold the level-1 step, as in RC3's round-3 measurements the 2 q threshold was set from).
+RC3_CRUSH = {1062: (131.61712002750733, 329, 82.26070001719208, 5428.5),
+             1102: (155.62572877509388, 389, 389, 0),
+             1112: (158.04191913142463, 395, 395, 0),
+             1148: (243.97492558099393, 610, 610, 0),
+             1160: (161.16524211664367, 403, 100.72827632290229, 13903.5)}
+
+
+@pytest.mark.parametrize('section', sorted(RC3_CRUSH))
+def test_the_quantum_is_the_level_1_step_from_any_level(section: int):
+    """The filter's params and a level-4 tile's chunk give the same quantum, before and after the level rule."""
+    sigma, step, chunk_step, chunk_offset = RC3_CRUSH[section]
+    level_1 = noise_crush.CrushParams(k=2.5, step=step, sigma=sigma, offset=0, bits=8, source_dtype='uint16')
+    level_4 = noise_crush.CrushParams(k=2.5, step=chunk_step, sigma=sigma, offset=chunk_offset, bits=8,
+                                      source_dtype='uint16')
+    assert noise_crush.shading_quantum(level_1) == step
+    assert noise_crush.shading_quantum(level_4) == step
+    assert noise_crush.shading_quantum(None) is None
+
+
+def test_the_level_rule_step_is_a_quarter_of_the_quantum_at_level_4():
+    """Why 1112 read 22.17 q: the level rule's level-4 step (98.8 counts) is a quarter of the quantum (395)."""
+    sigma, step, _, _ = RC3_CRUSH[1112]
+    params = noise_crush.CrushParams(k=2.5, step=step, sigma=sigma, offset=0, bits=8, source_dtype='uint16')
+    histogram = np.zeros(params.max_code + 1)
+    histogram[20:80] = 1000
+    rule_step = noise_crush.level_params(params, histogram, 4).step
+    assert rule_step == pytest.approx(98.78, abs=0.01)
+    quantum = noise_crush.shading_quantum(params)
+    assert quantum is not None and quantum == step
+    assert 22.17 * rule_step / quantum == pytest.approx(5.54, abs=0.01)

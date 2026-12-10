@@ -195,6 +195,27 @@ def sample_indices(count: int, max_samples: int = 16) -> list[int]:
     return sorted({round(float(i)) for i in np.linspace(0, count - 1, max_samples)})
 
 
+def section_step(k: float, sigma: float) -> int:
+    """The level-1 step (counts per code) of a section with noise ``sigma``: ``k * sigma`` rounded, at least 1."""
+    return max(1, round(k * sigma))
+
+
+def shading_quantum(params: CrushParams | None) -> float | None:
+    """
+    The crush quantum (counts) a shade field's range is judged in (``tile_shading.FLAG_RANGE_QUANTA``): the section's
+    level-1 step, :func:`section_step` of the section's ``k`` and ``sigma``. None for an uncrushed image (no params).
+
+    ``params`` may be the filter's (level 1) or any level's ``nornir_crush`` chunk: every level keeps the section's
+    ``k`` and ``sigma``, so all give the same quantum. Not a coarse level's own step: under ``LEVEL_RULE`` 1 the
+    level-4 step is about ``k * sigma / 4``. James set the 2 q threshold (q001335) from RC3-v2's round-3 measurements
+    on level-4 tiles built before that rule, which held level-1 codes, so their chunk step was the level-1 step (1112:
+    395 counts, range 5.54 q). The level rule's level-4 step (1112: 98.8 counts) gives 4x the range (22.2 q).
+    """
+    if params is None:
+        return None
+    return float(section_step(params.k, params.sigma))
+
+
 def make_crush_params(sigma: float, section_max: float, source_dtype: DTypeLike,
                       k: float = DEFAULT_CRUSH_K, section_min: float = 0) -> CrushParams:
     """
@@ -208,7 +229,7 @@ def make_crush_params(sigma: float, section_max: float, source_dtype: DTypeLike,
     if not np.isfinite(sigma) or sigma < 0:
         raise ValueError(f"Noise sigma must be a non-negative finite number, got {sigma}")
 
-    step = max(1, round(k * sigma))
+    step = section_step(k, sigma)
     offset = min(0, math.floor(section_min)) if np.issubdtype(np.dtype(source_dtype), np.signedinteger) else 0
     largest_code = int(max(0.0, section_max - offset) // step)
     bits = 8 if largest_code <= 255 else max(9, largest_code.bit_length())
