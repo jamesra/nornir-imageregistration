@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 
 import nornir_imageregistration
 import numpy as np
@@ -111,6 +112,65 @@ class TestGridInverseIntegerQueryGpu(unittest.TestCase):
         # Measured with the fix: every code equal. Allow a rare one-code rounding step at x.5.
         self.assertLessEqual(float(diff.max()), 1.0)
         self.assertGreater(float((diff == 0).mean()), 0.999)
+
+
+def _gpu_transforms() -> dict[str, Callable[[], object]]:
+    """Every GPU transform the factories build on CuPy, plus the xp-generic rigid family.
+
+    The 2026-12-09 audit found the integer cast only in the grid inverse; this keeps the others from regressing.
+    """
+    import cupy as cp
+    transforms = nornir_imageregistration.transforms
+    rng = np.random.default_rng(3)
+    source = rng.uniform(100, 500, (40, 2))
+    target = source @ np.array([[1.02, 0.03], [-0.04, 0.97]]) + np.array([12.0, -7.0]) + rng.normal(0, 2, source.shape)
+    pairs = cp.asarray(np.hstack((target, source)))
+
+    def grid() -> nornir_imageregistration.ITKGridDivision:
+        g = nornir_imageregistration.ITKGridDivision((600, 600), cell_size=(128, 128), grid_dims=(5, 5))
+        g.TargetPoints = g.SourcePoints + np.random.default_rng(4).normal(0, 4, g.SourcePoints.shape) + 50.0
+        return g
+
+    return {
+        'GridWithRBFFallback_GPUComponent': lambda: transforms.GridWithRBFFallback_GPUComponent(grid()),
+        'GridTransform_GPUComponent': lambda: transforms.GridTransform_GPUComponent(grid()),
+        'Triangulation_GPUComponent': lambda: transforms.Triangulation_GPUComponent(pairs),
+        'MeshWithRBFFallback_GPUComponent': lambda: transforms.MeshWithRBFFallback_GPUComponent(pairs),
+        'TwoWayRBFWithLinearCorrection_GPUComponent': lambda: transforms.TwoWayRBFWithLinearCorrection_GPUComponent(
+            WarpedPoints=pairs[:, 2:], FixedPoints=pairs[:, :2]),
+        'AffineMatrixTransform_GPU': lambda: transforms.AffineMatrixTransform_GPU(
+            cp.asarray([[1.02, 0.03], [-0.04, 0.97]]), cp.asarray([0.0, 0.0]), cp.asarray([12.0, -7.0])),
+        'Rigid': lambda: transforms.Rigid(target_offset=(12.0, -7.0), source_rotation_center=(300.0, 300.0),
+                                          angle=0.1),
+        'CenteredSimilarity2DTransform': lambda: transforms.CenteredSimilarity2DTransform(
+            target_offset=(12.0, -7.0), source_rotation_center=(300.0, 300.0), angle=0.1, scalar=1.07),
+    }
+
+
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), "needs a CUDA device")
+class TestGpuTransformsIntegerQueries(unittest.TestCase):
+    """Integer CuPy queries map like the same points as float64, both directions, NaN kept NaN."""
+
+    def setUp(self) -> None:
+        self._lib = nornir_imageregistration.GetActiveComputationLib()
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+
+    def tearDown(self) -> None:
+        nornir_imageregistration.SetActiveComputationLib(self._lib)
+
+    def test_integer_queries_match_float_queries(self) -> None:
+        query = assemble.GetROICoords((-100, -100), (900, 900))  # inside and outside every hull
+        for name, build in _gpu_transforms().items():
+            transform = build()
+            for direction in ('Transform', 'InverseTransform'):
+                with self.subTest(transform=name, direction=direction):
+                    method = getattr(transform, direction)
+                    got = nornir_imageregistration.EnsureNumpyArray(method(query))
+                    expected = nornir_imageregistration.EnsureNumpyArray(method(query.astype(np.float64)))
+                    self.assertEqual('f', got.dtype.kind)
+                    np.testing.assert_array_equal(np.isnan(expected), np.isnan(got))
+                    finite = ~np.isnan(expected)
+                    np.testing.assert_allclose(got[finite], expected[finite], atol=1e-6)
 
 
 if __name__ == '__main__':
