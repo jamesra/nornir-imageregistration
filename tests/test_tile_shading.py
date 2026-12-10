@@ -1,0 +1,184 @@
+"""Within-tile shading: clipped mean of the tiles' block-mean reductions and a degree-2 surface (James, q001335)."""
+from __future__ import annotations
+
+import threading
+
+import numpy as np
+import pytest
+from nornir_imageregistration import tile_shading
+
+LEVEL = 22000.0  # counts, about RC3-v2 1103 at level 4
+Q = 373.0  # RC3-v2 1103's level-4 crush step, counts
+SIZE = 256
+TILES = 80
+# A 1112-like vertical ramp (top about 0.96, bottom about 1.035 of the centre) with a slight horizontal bow.
+RAMP = (1.0, 0.0, 0.0375, -0.004, 0.0, -0.0025)
+FLAT = (1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def _section(shade_terms, debris: bool, seed: int = 3, tiles: int = TILES, level: float = LEVEL):
+    """Tiles of shaded tissue (pixel texture and noise, a gain each); some carry debris when ``debris``."""
+    rng = np.random.default_rng(seed)
+    shade = tile_shading.evaluate(shade_terms, SIZE, SIZE)
+    gains = rng.uniform(0.85, 1.15, tiles)
+    out = []
+    for k in range(tiles):
+        img = level * (1.0 + 0.1 * rng.standard_normal((SIZE, SIZE)))
+        valid = np.ones((SIZE, SIZE), dtype=bool)
+        if debris and k % 16 == 5:  # a large dark fragment over the top-left of the tile (RC3 1103 tile 806)
+            yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+            img[yy + xx < SIZE * 0.7] = 5000.0
+        if debris and k % 20 == 7:  # bright debris
+            img[SIZE // 3:SIZE // 3 + SIZE // 4, SIZE // 2:SIZE // 2 + SIZE // 4] = 45000.0
+        if k % 17 == 2:  # section edge: no-data codes
+            valid[:, :SIZE // 4] = False
+        img = img * shade * gains[k]
+        img[~valid] = 0.0
+        out.append((img.astype(np.float32), valid))
+    return out, {k: float(g) for k, g in enumerate(gains)}
+
+
+def _field(shade_terms, debris: bool, clip_sigmas: float = tile_shading.CLIP_SIGMAS, long_side: int = 64,
+           level: float = LEVEL):
+    tiles, gains = _section(shade_terms, debris, level=level)
+    accumulator = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=long_side)
+    for k, (img, valid) in enumerate(tiles):
+        accumulator.add(k, img, valid)
+    return accumulator.field(gains, clip_sigmas=clip_sigmas)
+
+
+def _max_quanta(field: tile_shading.ShadeField, terms) -> float:
+    """Largest difference, in quanta at the field's level, between its normalized surface and the true one."""
+    truth = tile_shading.evaluate(terms, 256, 256)
+    truth /= tile_shading.evaluate(terms, tile_shading.EVAL_SIZE, tile_shading.EVAL_SIZE).mean()
+    return float(np.abs(tile_shading.evaluate(field.coefficients, 256, 256) - truth).max() * field.level / Q)
+
+
+def test_ramp_with_debris_is_fitted_within_a_tenth_of_a_quantum_and_the_debris_is_clipped():
+    field = _field(RAMP, debris=True)
+    assert field is not None
+    assert _max_quanta(field, RAMP) < 0.1
+    assert field.rejected_fraction > 0.005  # the fragments and the bright debris
+    assert field.flagged(Q)
+    assert field.ratios['top'] == pytest.approx(0.9621, abs=0.002)
+    assert field.ratios['bottom'] == pytest.approx(1.0334, abs=0.002)
+    # Without the clip the fragments pull the top-left down by much more than a tenth of a quantum.
+    unclipped = _field(RAMP, debris=True, clip_sigmas=1e9)
+    assert _max_quanta(unclipped, RAMP) > 0.5
+
+
+def _rc3_profile(top: float, bottom: float) -> tuple[float, ...]:
+    """A vertical degree-2 profile whose 5% top and bottom boxes read ``top`` and ``bottom`` of the centre box."""
+    a = (bottom - top) / 1.9  # box centres sit at y = -0.95 and +0.95
+    b = ((top + bottom) / 2.0 - 1.0) / 0.9025
+    return (1.0, 0.0, a, 0.0, 0.0, b)
+
+
+# RC3-v2's degree-2 measurements (q001335, level 4, q = 373 counts): top / bottom vs centre, range in quanta.
+RC3_SECTIONS = {1103: (0.973, 1.024, 3.8), 1112: (0.960, 1.035, 5.6), 1148: (1.003, 0.994, 1.0)}
+
+
+@pytest.mark.parametrize('section', sorted(RC3_SECTIONS))
+def test_rc3_measurements_are_reproduced(section: int):
+    """Sections built from RC3's numbers: their ratios within 0.002, their range within 0.1 q, the 2 q flag."""
+    top, bottom, range_q = RC3_SECTIONS[section]
+    terms = _rc3_profile(top, bottom)
+    surface = tile_shading.evaluate(terms, tile_shading.EVAL_SIZE, tile_shading.EVAL_SIZE)
+    level = range_q * Q / float(surface.max() - surface.min()) * float(surface.mean())
+    field = _field(terms, debris=True, level=level)
+    assert field is not None
+    assert field.ratios['top'] == pytest.approx(top, abs=0.002)
+    assert field.ratios['bottom'] == pytest.approx(bottom, abs=0.002)
+    assert field.range_quanta(Q) == pytest.approx(range_q, abs=0.1)
+    assert field.flagged(Q) == (range_q > tile_shading.FLAG_RANGE_QUANTA)
+
+
+def test_the_reduction_resolution_matches_per_pixel_clipping():
+    """RC3 clipped each pixel at downsample 4; the 64-px reduction here lands on the same ratios (q001335)."""
+    tiles, gains = _section(RAMP, debris=True, tiles=60)
+    reduced = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    full = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=SIZE)
+    for k, (img, valid) in enumerate(tiles):
+        reduced.add(k, img, valid)
+        full.add(k, img, valid)
+    a, b = reduced.field(gains), full.field(gains)
+    assert a is not None and b is not None
+    assert a.reduced_shape == (64, 64) and b.reduced_shape == (SIZE, SIZE)
+    for name in tile_shading.BOXES:
+        assert a.ratios[name] == pytest.approx(b.ratios[name], abs=0.002)
+
+
+def test_a_clean_section_is_not_flagged():
+    field = _field(FLAT, debris=True)
+    assert field is not None
+    assert field.range_quanta(Q) < 0.5
+    assert not field.flagged(Q)
+
+
+def test_too_few_tiles_measure_nothing():
+    tiles, gains = _section(RAMP, debris=False, tiles=tile_shading.MIN_TILES - 1)
+    accumulator = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    for k, (img, valid) in enumerate(tiles):
+        accumulator.add(k, img, valid)
+    assert accumulator.field(gains) is None
+
+
+def test_gains_are_divided_out():
+    """A dim tile is dim everywhere: divided by its gain it is tissue like the others, not an outlier."""
+    tiles, gains = _section(RAMP, debris=False)
+    dim = 10
+    tiles[dim] = (tiles[dim][0] * np.float32(0.3), tiles[dim][1])
+    gains[dim] *= 0.3
+    accumulator = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    for k, (img, valid) in enumerate(tiles):
+        accumulator.add(k, img, valid)
+    with_gains = accumulator.field(gains)
+    without = accumulator.field({})
+    assert with_gains is not None and without is not None
+    assert with_gains.rejected_fraction < 0.02  # about the Gaussian tails beyond 2.5 sigma (1.2%)
+    assert _max_quanta(with_gains, RAMP) < 0.1
+    assert _max_quanta(without, RAMP) > _max_quanta(with_gains, RAMP)
+
+
+def test_reductions_from_reader_threads_fill_their_own_slots():
+    tiles, gains = _section(RAMP, debris=False)
+    serial = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    threaded = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    for k, (img, valid) in enumerate(tiles):
+        serial.add(k, img, valid)
+    workers = [threading.Thread(target=threaded.add, args=(k, img, valid)) for k, (img, valid) in enumerate(tiles)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert serial.field(gains) == threaded.field(gains)
+
+
+def test_a_tile_of_another_shape_is_left_out():
+    accumulator = tile_shading.ShadeAccumulator([1, 2], long_side=16)
+    accumulator.add(1, np.ones((32, 32), np.float32), np.ones((32, 32), bool))
+    accumulator.add(2, np.ones((16, 32), np.float32), np.ones((16, 32), bool))
+    assert accumulator.skipped == [2]
+
+
+def test_block_reduce_leaves_no_data_out_of_the_mean():
+    values = np.array([[10.0, 0.0], [30.0, 50.0]], dtype=np.float32)
+    valid = np.array([[True, False], [True, True]])
+    means, counts = tile_shading.block_reduce(values, valid, (1, 1))
+    assert counts[0, 0] == 3
+    assert means[0, 0] == pytest.approx(30.0)
+
+
+def test_memory_bound_shrinks_the_reduction():
+    assert tile_shading.reduced_shape(4096, 4096, 853) == (256, 256)
+    small = tile_shading.reduced_shape(4096, 4096, 20000)
+    assert small[0] < 256 and 20000 * small[0] * small[1] * 6 <= tile_shading.MAX_REDUCTION_BYTES
+    assert tile_shading.reduced_shape(100, 50, 10) == (100, 50)
+
+
+def test_field_round_trips_through_json_form():
+    field = _field(RAMP, debris=False)
+    assert field is not None
+    assert tile_shading.ShadeField.from_dict(field.to_dict()) == field
+    text = field.coefficients_text()
+    assert tile_shading.max_difference(tile_shading.parse_coefficients(text), field.coefficients) < 1e-5
