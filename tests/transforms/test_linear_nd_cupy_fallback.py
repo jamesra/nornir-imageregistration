@@ -1,4 +1,9 @@
-"""Tests for CuPy LinearNDInterpolator fallback to SciPy Qhull."""
+"""Tests for the GPU LinearND interpolators and their SciPy Qhull fallback.
+
+Since 2026-12-09 the GPU interpolators triangulate with Qhull on the host (``_HostDelaunayDeviceLinearND``)
+instead of cupyx's Delaunay, so a cupyx triangulation can no longer fail; the tests of that fallback became
+tests that the device path is used, including for regular lattices cupyx rejected.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,6 @@ from unittest import mock
 import numpy as np
 import pytest
 import scipy.spatial
-from scipy.interpolate import LinearNDInterpolator
 
 import nornir_imageregistration
 from nornir_imageregistration.grid_subdivision import ITKGridDivision
@@ -61,68 +65,31 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
     def setUp(self) -> None:
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
 
-    def test_grid_inverse_falls_back_when_cupy_build_fails(self) -> None:
-        """When cuLinearND fails on a degenerate grid, CPU analytic inverse is selected."""
-        transform = _sample_grid_transform()
-        target_np = nornir_imageregistration.EnsureNumpyArray(transform.TargetPoints)
-        query_points = cp.asarray(target_np[:2], dtype=np.float64)
-
-        with mock.patch(
-                'nornir_imageregistration.transforms.gridtransform.cuLinearNDInterpolator',
-                side_effect=_CUPY_DEGENERATE_ERROR,
-        ):
-            _ = transform.InverseInterpolator
-
-        self.assertTrue(transform._scipy_inverse_interp)
-        self.assertIsNotNone(transform._InverseInterpolator)
-
-        with mock.patch(
-                'nornir_imageregistration.transforms.gridtransform.cuLinearNDInterpolator',
-                side_effect=_CUPY_DEGENERATE_ERROR,
-        ):
-            reference = _sample_grid_transform()
-            reference._InverseInterpolator = None
-            reference._scipy_inverse_interp = True
-            _ = reference.InverseInterpolator
-
-        expected = nornir_imageregistration.EnsureNumpyArray(reference.InverseTransform(query_points))
-        actual = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
-        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
-
-    def test_triangulation_inverse_falls_back_when_cupy_build_fails(self) -> None:
-        """Triangulation GPU inverse matches SciPy reference after CuPy build failure."""
+    def test_triangulation_inverse_on_gpu_matches_scipy(self) -> None:
+        """Triangulation GPU inverse runs on the device and matches the SciPy reference."""
         transform = _identity_triangulation_gpu()
         query_points = cp.asarray([[0.25, 0.25], [0.75, 0.75]], dtype=np.float32)
-
-        with mock.patch(
-                'nornir_imageregistration.transforms.gridtransform.cuLinearNDInterpolator',
-                side_effect=_CUPY_DEGENERATE_ERROR,
-        ):
-            _ = transform.InverseInterpolator
-
-        self.assertTrue(transform._scipy_inverse_interp)
-        self.assertIsNotNone(transform._InverseInterpolator)
+        _ = transform.InverseInterpolator
+        self.assertFalse(transform._scipy_inverse_interp)
 
         reference = _identity_triangulation_gpu()
         reference._InverseInterpolator = None
         reference._scipy_inverse_interp = True
-        _ = reference.InverseInterpolator
+        reference._InverseInterpolator = nornir_imageregistration.transforms.gridtransform \
+            ._build_scipy_linear_nd_interpolator(reference.TargetPoints, reference.SourcePoints)
 
         expected = nornir_imageregistration.EnsureNumpyArray(reference.InverseTransform(query_points))
         actual = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
 
-    def test_grid_inverse_returns_nan_when_all_build_paths_fail(self) -> None:
-        """When cuLinearND and CPU analytic both fail, inverse coordinates are NaN."""
+    def test_grid_inverse_returns_nan_when_qhull_cannot_triangulate(self) -> None:
+        """When Qhull cannot triangulate the control points, inverse coordinates are NaN."""
         transform = _sample_grid_transform()
         target_np = nornir_imageregistration.EnsureNumpyArray(transform.TargetPoints)
         query_points = cp.asarray(target_np[:1], dtype=np.float64)
 
         with mock.patch(
-                'nornir_imageregistration.transforms.gridtransform.cuLinearNDInterpolator',
-                side_effect=_CUPY_DEGENERATE_ERROR,
-        ), mock.patch(
-                'nornir_imageregistration.transforms.gridtransform._build_scipy_linear_nd_interpolator',
+                'nornir_imageregistration.transforms.gridtransform._host_delaunay',
                 return_value=None,
         ):
             result = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
@@ -154,26 +121,20 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
         self.assertTrue(transform._scipy_inverse_interp)
 
-    def test_grid_inverse_uses_scipy_qhull_when_culinear_degenerate(self) -> None:
-        """Grid inverse falls back to SciPy Qhull when cuLinearND rejects the mesh as degenerate."""
+    def test_grid_inverse_on_a_regular_lattice_runs_on_gpu(self) -> None:
+        """A regular lattice, which cupyx's Delaunay rejected as degenerate, triangulates with Qhull and runs on the GPU."""
         transform = _sample_grid_transform()
         target_np = nornir_imageregistration.EnsureNumpyArray(transform.TargetPoints)
         source_np = nornir_imageregistration.EnsureNumpyArray(transform.SourcePoints)
-        query_points = cp.asarray(target_np[:1], dtype=np.float64)
+        result = nornir_imageregistration.EnsureNumpyArray(
+            transform.InverseTransform(cp.asarray(target_np[:1], dtype=np.float64)))
 
-        with mock.patch(
-                'nornir_imageregistration.transforms.gridtransform.cuLinearNDInterpolator',
-                side_effect=_CUPY_DEGENERATE_ERROR,
-        ):
-            result = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
-
-        self.assertTrue(transform._scipy_inverse_interp)
-        self.assertIsInstance(transform._InverseInterpolator, LinearNDInterpolator)
-        self.assertFalse(np.any(np.isnan(result)))
+        self.assertFalse(transform._scipy_inverse_interp)
+        self.assertIsInstance(transform._InverseInterpolator.tri, scipy.spatial.Delaunay)
         np.testing.assert_allclose(result, source_np[:1], rtol=0, atol=1e-5)
 
     def test_grid_inverse_uses_gpu_path_by_default(self) -> None:
-        """GridTransform_GPUComponent uses cuLinearNDInterpolator for inverse (not CPU analytic).
+        """GridTransform_GPUComponent evaluates its inverse on the GPU (not on the host).
 
         Before the grid_dims gate removal, grid_dims is not None forced the analytic CPU path
         unconditionally. After the fix, cuLinearNDInterpolator is attempted first for inverse

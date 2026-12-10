@@ -96,15 +96,20 @@ def _grid_on_current_targets(grid: ITKGridDivision, target_points: NDArray[np.fl
 
 
 def _assemble_inverse_use_scipy() -> bool:
-    """When True on CuPy, build grid inverse interpolators with SciPy Qhull instead of CuPy Delaunay.
+    """When True on CuPy, evaluate grid inverse interpolators with SciPy on the host instead of on the GPU.
 
-    Production default (unset ``NORNIR_ASSEMBLE_INVERSE_SCIPY``): **CuPy** ``cuLinearNDInterpolator``
-    (faster). Set ``NORNIR_ASSEMBLE_INVERSE_SCIPY=1`` to restore SciPy Qhull on the host.
+    Both settings triangulate with Qhull on the host, as NumPy runs do, so they map every pixel through the
+    same triangles. Default (unset ``NORNIR_ASSEMBLE_INVERSE_SCIPY``): ``_HostDelaunayDeviceLinearND`` evaluates
+    on the GPU; its NaN pattern matches SciPy's exactly and its values bit for bit, apart from points on an edge
+    two triangles share (differences below 1e-11 px). ``NORNIR_ASSEMBLE_INVERSE_SCIPY=1``: SciPy evaluates on the
+    host and the coordinates are uploaded, which is slower at fine levels.
 
-    **Pixel effect (CuPy default vs SciPy):** inverse maps each output pixel to slightly different
-    subpixel source coordinates. Image warps still use cubic ``map_coordinates``; differences
-    quantize to **±1 DN** on 8-bit tiles (RPC3 601: ~84% of tiles have >=1 changed pixel;
-    within affected tiles up to ~22% of pixels, all |delta|=1). Degenerate meshes still fall back to SciPy.
+    **Measured** (RC2 0011 Raw8, 130 Grid tiles, RTX 4500 Ada, 2026-12-09): CuPy vs NumPy assembly at level 4
+    leaves 864 of 109 M pixels different (860 by one code, cubic-spline rounding; 4 by more, seam ties), and the
+    masks are identical. Medians, whole section, levels 16 / 8 / 4: NumPy 1.4 / 2.5 / 6.8 s; CuPy 1.4 / 1.4 /
+    1.8 s. The previous default, cupyx's own Delaunay, triangulated differently, cost about 18 ms per tile in
+    kernel launches (4.3 / 4.1 / 4.7 s) and, until 1e1c020, truncated integer queries to whole pixels: 18% of
+    codes matched NumPy, not the "±1 DN" this docstring used to claim.
     """
     raw = env_flag('NORNIR_ASSEMBLE_INVERSE_SCIPY')
     if is_basic_falsey(raw):
@@ -304,7 +309,7 @@ def _cache_fixedtri_from_inverse(transform: Any, interp: Any, uses_scipy: bool) 
     if getattr(transform, '_fixedtri', None) is not None or interp is None:
         return
     try:
-        if uses_scipy and getattr(interp, 'tri', None) is not None:
+        if isinstance(getattr(interp, 'tri', None), scipy.spatial.Delaunay):
             transform._fixedtri = interp.tri
             return
         target_np = nornir_imageregistration.EnsureNumpyArray(transform.TargetPoints)
@@ -313,27 +318,189 @@ def _cache_fixedtri_from_inverse(transform: Any, interp: Any, uses_scipy: bool) 
         _logger.debug('Could not cache fixed triangulation after inverse build', exc_info=True)
 
 
-def _build_scipy_linear_nd_interpolator(
+def _host_delaunay(
         target_points: NDArray[np.floating],
         source_values: NDArray[np.floating],
-) -> LinearNDInterpolator | None:
-    """Build SciPy LinearNDInterpolator; return None when Qhull cannot triangulate."""
+) -> tuple[scipy.spatial.Delaunay, NDArray[np.floating]] | None:
+    """Qhull Delaunay of the finite *target_points* and their *source_values*; None when Qhull cannot triangulate.
+
+    Accepts NumPy or CuPy; host-only (Qhull).
+    """
     try:
-        target_np = nornir_imageregistration.EnsureNumpyArray(target_points)
-        source_np = nornir_imageregistration.EnsureNumpyArray(source_values)
+        target_np = np.asarray(nornir_imageregistration.EnsureNumpyArray(target_points), dtype=np.float64)
+        source_np = np.asarray(nornir_imageregistration.EnsureNumpyArray(source_values), dtype=np.float64)
         valid = np.isfinite(target_np).all(axis=1) & np.isfinite(source_np).all(axis=1)
         if not np.any(valid):
             return None
-        target_np = target_np[valid]
-        source_np = source_np[valid]
-        tri = scipy.spatial.Delaunay(target_np)
-        return LinearNDInterpolator(tri, source_np)
+        return scipy.spatial.Delaunay(target_np[valid]), source_np[valid]
     except (scipy.spatial.QhullError, ValueError) as exc:
         _logger.warning(
             'SciPy LinearNDInterpolator failed (%s); transform queries will return NaN',
             exc,
         )
         return None
+
+
+def _build_scipy_linear_nd_interpolator(
+        target_points: NDArray[np.floating],
+        source_values: NDArray[np.floating],
+) -> LinearNDInterpolator | None:
+    """Build SciPy LinearNDInterpolator; return None when Qhull cannot triangulate."""
+    built = _host_delaunay(target_points, source_values)
+    if built is None:
+        return None
+    tri, source_np = built
+    return LinearNDInterpolator(tri, source_np)
+
+
+# One thread per query point. Mirrors SciPy's LinearNDInterpolator (scipy/interpolate/_interpnd.pyx and
+# spatial/_qhull.pyx): the same barycentric arithmetic in the same order from the Delaunay's own ``transform``, the
+# same inside test (every coordinate within [-eps, 1 + eps], eps = 100 * DBL_EPSILON) and NaN outside the hull.
+# Compiled with --fmad=false so no multiply-add is fused and results match the host bit for bit when the same
+# triangle is found. The triangle is found through a uniform bin grid (CSR lists of triangles whose bounding box
+# touches each bin) instead of SciPy's directed walk; a point on an edge shared by two triangles may take either,
+# which changes the result only by rounding.
+_LINEAR_ND_KERNEL_SOURCE = r'''
+extern "C" __global__
+void host_delaunay_linear_nd(const double* query, const long long n,
+                             const double* transform, const int* simplices, const double* values,
+                             const int* bin_start, const int* bin_tris,
+                             const double y0, const double x0, const double inv_bin_h, const double inv_bin_w,
+                             const int nbins_y, const int nbins_x, const double eps,
+                             double* out)
+{
+    long long i = (long long)blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= n) return;
+    const double nan = __longlong_as_double(0x7ff8000000000000ULL);
+    out[2 * i] = nan;
+    out[2 * i + 1] = nan;
+    const double py = query[2 * i];
+    const double px = query[2 * i + 1];
+    const double fy = (py - y0) * inv_bin_h;
+    const double fx = (px - x0) * inv_bin_w;
+    if (!(fy >= 0.0) || !(fx >= 0.0) || !(fy < (double)nbins_y) || !(fx < (double)nbins_x)) return;
+    const int b = (int)fy * nbins_x + (int)fx;
+    for (int k = bin_start[b]; k < bin_start[b + 1]; ++k) {
+        const int s = bin_tris[k];
+        const double* t = transform + 6 * s;
+        double c0 = 0.0;
+        c0 += t[0] * (py - t[4]);
+        c0 += t[1] * (px - t[5]);
+        double c1 = 0.0;
+        c1 += t[2] * (py - t[4]);
+        c1 += t[3] * (px - t[5]);
+        double c2 = 1.0;
+        c2 -= c0;
+        c2 -= c1;
+        if (!(-eps <= c0 && c0 <= 1.0 + eps && -eps <= c1 && c1 <= 1.0 + eps && -eps <= c2 && c2 <= 1.0 + eps))
+            continue;
+        const int* v = simplices + 3 * s;
+        double oy = 0.0;
+        double ox = 0.0;
+        oy = oy + c0 * values[2 * v[0]];
+        ox = ox + c0 * values[2 * v[0] + 1];
+        oy = oy + c1 * values[2 * v[1]];
+        ox = ox + c1 * values[2 * v[1] + 1];
+        oy = oy + c2 * values[2 * v[2]];
+        ox = ox + c2 * values[2 * v[2] + 1];
+        out[2 * i] = oy;
+        out[2 * i + 1] = ox;
+        return;
+    }
+}
+'''
+
+_linear_nd_kernel: Any | None = None
+
+#: SciPy's tolerance for a point inside a simplex (``_interpnd.pyx``: ``eps = 100 * DBL_EPSILON``).
+_LINEAR_ND_EPS = 100.0 * float(np.finfo(np.float64).eps)
+
+
+def _get_linear_nd_kernel() -> Any:
+    """The compiled point-location and interpolation kernel (compiled once per process)."""
+    global _linear_nd_kernel
+    if _linear_nd_kernel is None:
+        _linear_nd_kernel = cp.RawKernel(  # pyright: ignore[reportAttributeAccessIssue]
+            _LINEAR_ND_KERNEL_SOURCE, 'host_delaunay_linear_nd', options=('--fmad=false',))
+    return _linear_nd_kernel
+
+
+class _HostDelaunayDeviceLinearND:
+    """Piecewise-linear interpolation over a host Qhull Delaunay, evaluated on the GPU.
+
+    The triangulation is SciPy's (the one NumPy runs use), so CuPy and NumPy map points through the same triangles;
+    cupyx's own Delaunay triangulated differently and cost about 18 ms per 64-point tile grid in Python-driven
+    kernel launches, against about 0.1 ms for Qhull (RC2 0011 level 16, 2026-12-09). Accepts NumPy or CuPy query
+    points (N, 2) in (Y, X) and returns float64 (N, 2) on the query's backend, NaN outside the hull.
+    """
+
+    tri: scipy.spatial.Delaunay
+    _transform: Any
+    _simplices: Any
+    _values: Any
+    _bin_start: Any
+    _bin_tris: Any
+    _origin: tuple[float, float]
+    _inv_bin: tuple[float, float]
+    _nbins: tuple[int, int]
+
+    def __init__(self, tri: scipy.spatial.Delaunay, values: NDArray[np.floating]) -> None:
+        self.tri = tri
+        transform = np.ascontiguousarray(tri.transform, dtype=np.float64)  # (nsimplex, 3, 2); NaN for flat ones
+        simplices = np.ascontiguousarray(tri.simplices, dtype=np.int32)
+        nsimplex = simplices.shape[0]
+        lo = tri.points.min(axis=0)
+        hi = tri.points.max(axis=0)
+        span = np.maximum(hi - lo, 1e-12)
+        # A point up to eps (in barycentric terms) outside a triangle is inside it, as in SciPy: pad the bins and
+        # each triangle's box by a hair more than that, relative to the extent.
+        pad = span * 1e-9
+        lo = lo - pad
+        span = span + 2.0 * pad
+        nbins_y = max(1, int(np.ceil(np.sqrt(nsimplex * span[0] / span[1]))))
+        nbins_x = max(1, int(np.ceil(nsimplex / nbins_y)))
+        inv_bin = (nbins_y / span[0], nbins_x / span[1])
+        corners = tri.points[simplices]  # (nsimplex, 3, 2)
+        box_lo = (corners.min(axis=1) - pad - lo) * inv_bin
+        box_hi = (corners.max(axis=1) + pad - lo) * inv_bin
+        by0 = np.clip(np.floor(box_lo[:, 0]).astype(np.int64), 0, nbins_y - 1)
+        bx0 = np.clip(np.floor(box_lo[:, 1]).astype(np.int64), 0, nbins_x - 1)
+        by1 = np.clip(np.floor(box_hi[:, 0]).astype(np.int64), 0, nbins_y - 1)
+        bx1 = np.clip(np.floor(box_hi[:, 1]).astype(np.int64), 0, nbins_x - 1)
+        ny = by1 - by0 + 1
+        nx = bx1 - bx0 + 1
+        counts = ny * nx
+        owner = np.repeat(np.arange(nsimplex, dtype=np.int64), counts)
+        offset = np.arange(int(counts.sum()), dtype=np.int64) - np.repeat(np.cumsum(counts) - counts, counts)
+        nx_rep = np.repeat(nx, counts)
+        bins = (np.repeat(by0, counts) + offset // nx_rep) * nbins_x + np.repeat(bx0, counts) + offset % nx_rep
+        order = np.argsort(bins, kind='stable')  # within a bin, triangles keep Qhull's order
+        bin_start = np.zeros(nbins_y * nbins_x + 1, dtype=np.int32)
+        np.cumsum(np.bincount(bins, minlength=nbins_y * nbins_x), out=bin_start[1:])
+
+        self._transform = cp.asarray(transform.reshape(nsimplex, 6))
+        self._simplices = cp.asarray(simplices)
+        self._values = cp.asarray(np.ascontiguousarray(values, dtype=np.float64))
+        self._bin_start = cp.asarray(bin_start)
+        self._bin_tris = cp.asarray(owner[order].astype(np.int32))
+        self._origin = (float(lo[0]), float(lo[1]))
+        self._inv_bin = (float(inv_bin[0]), float(inv_bin[1]))
+        self._nbins = (nbins_y, nbins_x)
+
+    def __call__(self, points: NDArray) -> NDArray[np.floating]:
+        host = cp.get_array_module(points) is np
+        query = cp.ascontiguousarray(cp.asarray(points, dtype=cp.float64).reshape(-1, 2))
+        n = int(query.shape[0])
+        out = cp.empty((n, 2), dtype=cp.float64)
+        if n > 0:
+            threads = 256
+            _get_linear_nd_kernel()(
+                ((n + threads - 1) // threads,), (threads,),
+                (query, np.int64(n), self._transform, self._simplices, self._values, self._bin_start,
+                 self._bin_tris, np.float64(self._origin[0]), np.float64(self._origin[1]),
+                 np.float64(self._inv_bin[0]), np.float64(self._inv_bin[1]), np.int32(self._nbins[0]),
+                 np.int32(self._nbins[1]), np.float64(_LINEAR_ND_EPS), out))
+        return nornir_imageregistration.EnsureNumpyArray(out) if host else out
 
 
 _scipy_interpolators_only: bool = False
@@ -361,24 +528,20 @@ def _build_linear_nd_interpolator(
         *,
         force_scipy: bool = False,
 ) -> tuple[Any | None, bool]:
-    """Build GPU LinearNDInterpolator when possible; fall back to SciPy Qhull on degenerate CuPy triangulation."""
+    """Build a piecewise-linear interpolator over *target_points*; return it and whether it runs on the host.
+
+    Both backends triangulate on the host with Qhull. With CuPy available (and not *force_scipy* or a host-only
+    process) the interpolation runs on the GPU (``_HostDelaunayDeviceLinearND``); otherwise SciPy's
+    ``LinearNDInterpolator`` runs it on the host. None when Qhull cannot triangulate (queries return NaN).
+    """
     if force_scipy or _scipy_interpolators_only or cuLinearNDInterpolator is None:
         return _build_scipy_linear_nd_interpolator(target_points, source_values), True
 
-    try:
-        target_pts = cp.asarray(target_points, dtype=np.float64)
-        source_pts = cp.asarray(source_values, dtype=np.float64)
-        return cuLinearNDInterpolator(target_pts, source_pts), False
-    except ValueError as exc:
-        if not _is_cupy_degenerate_triangulation_error(exc):
-            raise
-        # Regular lattices are coplanar to cupyx Delaunay; SciPy Qhull is the
-        # expected path. DEBUG so nornir-build -debug can still trace it.
-        _logger.debug(
-            'CuPy LinearNDInterpolator failed (%s); falling back to SciPy Qhull',
-            exc,
-        )
-        return _build_scipy_linear_nd_interpolator(target_points, source_values), True
+    built = _host_delaunay(target_points, source_values)
+    if built is None:
+        return None, True
+    tri, source_np = built
+    return _HostDelaunayDeviceLinearND(tri, source_np), False
 
 
 def _inverse_transform_with_linear_nd_fallback(

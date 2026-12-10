@@ -31,8 +31,8 @@ _ORIGINS = ((0.0, 0.0), (_TILE * 0.8, 0.0), (0.0, _TILE * 0.8), (_TILE * 0.8, _T
 def _grid_transform_string(x0: float, y0: float, rng: np.random.Generator) -> str:
     """A grid transform for one tile: a regular lattice in the tile, jittered by a few pixels in the mosaic.
 
-    The jitter makes the target points non-coplanar so the CuPy Delaunay builds the inverse (a regular lattice
-    makes it fall back to SciPy, which never had the bug).
+    The jitter made the target points non-coplanar so cupyx's Delaunay built the inverse (a regular lattice made
+    it fall back to SciPy, which never had the bug).
     """
     step = (_TILE - 1) / (_GRID - 1)
     values = []
@@ -92,7 +92,7 @@ class TestGridInverseIntegerQueryGpu(unittest.TestCase):
         self.assertEqual(np.int32, query.dtype)
         got = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query, extrapolate=False))
         self.assertFalse(transform._discrete_transform._scipy_inverse_interp,
-                         "the CuPy Delaunay must build this inverse, or the test does not cover it")
+                         "the inverse must run on the GPU, or the test does not cover it")
         self.assertEqual('f', got.dtype.kind)
         expected = nornir_imageregistration.EnsureNumpyArray(
             transform.InverseTransform(query.astype(np.float64), extrapolate=False))
