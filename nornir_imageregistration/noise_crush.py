@@ -435,25 +435,29 @@ def shrink_crushed_file(source_path: str, target_path: str, scale: float, source
 
     The source is decoded with the parameters in its own ``nornir_crush`` chunk (what it holds), else with
     *source*. The output size is the source size times *scale*, rounded, as ``nornir_imageregistration.Shrink``.
-    Its chunk is the source's, with *target*'s parameters (:func:`level_chunk_text`). Top-level and picklable for
-    process pools. Host-only: file I/O.
+    Its chunk is the source's, with *target*'s parameters (:func:`level_chunk_text`); a ``nornir_shade`` chunk
+    (``tile_shading.SHADE_PNG_TEXT_KEY``) is copied unchanged. Top-level and picklable for process pools. Host-only:
+    file I/O.
 
     The source read retries transient share errors on the write schedule (``io_retry``): RC1_Crush 228 on storage2,
     2026-12-09, failed level 002 on EAGAIN reading four level-001 tiles.
     """
-    def read_source() -> tuple[str | None, NDArray, tuple[int, int]]:
+    def read_source() -> tuple[str | None, str | None, NDArray, tuple[int, int]]:
         with Image.open(source_path) as im:
-            return (getattr(im, 'text', {}).get(PNG_TEXT_KEY), np.asarray(im),
+            text = getattr(im, 'text', {})
+            return (text.get(PNG_TEXT_KEY), text.get(tile_shading.SHADE_PNG_TEXT_KEY), np.asarray(im),
                     (round(im.size[0] * scale), round(im.size[1] * scale)))
 
-    source_text, codes, size = call_with_io_retry(read_source, attempts=WRITE_ATTEMPTS, base_delay=WRITE_BASE_DELAY,
-                                                  description=f'read of {source_path}')
+    source_text, shade_text, codes, size = call_with_io_retry(read_source, attempts=WRITE_ATTEMPTS,
+                                                              base_delay=WRITE_BASE_DELAY,
+                                                              description=f'read of {source_path}')
     held = CrushParams.from_json(source_text) if source_text else source
     shrunk = resample_codes(codes, held, target, (max(1, size[0]), max(1, size[1])))
     del codes
     chunk_text = level_chunk_text(source_text, target)
+    # The source's nornir_shade chunk (the section's shade field) is copied as it is: it holds for every level.
     # Retried when a network share refuses the write for a moment (EAGAIN, EBUSY).
-    write_with_io_retry(target_path, lambda path: save_crushed_png(path, shrunk, target, chunk_text))
+    write_with_io_retry(target_path, lambda path: save_crushed_png(path, shrunk, target, chunk_text, shade_text))
 
 
 def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corrected: bool = True) -> str:
@@ -471,10 +475,17 @@ def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corr
     return json.dumps(values, sort_keys=True)
 
 
-def save_crushed_png(path: str, codes: NDArray, params: CrushParams, chunk_text: str | None = None) -> None:
-    """Write codes as a greyscale PNG carrying the parameters in a ``nornir_crush`` tEXt chunk (or *chunk_text*)."""
+def save_crushed_png(path: str, codes: NDArray, params: CrushParams, chunk_text: str | None = None,
+                     shade_text: str | None = None) -> None:
+    """
+    Write codes as a greyscale PNG carrying the parameters in a ``nornir_crush`` tEXt chunk (or *chunk_text*), and
+    *shade_text*, when given, in a ``nornir_shade`` chunk (``tile_shading.SHADE_PNG_TEXT_KEY``). Both precede the
+    image data.
+    """
     info = PngInfo()
     info.add_text(PNG_TEXT_KEY, params.to_json() if chunk_text is None else chunk_text)
+    if shade_text is not None:
+        info.add_text(tile_shading.SHADE_PNG_TEXT_KEY, shade_text)
     # Pillow infers 'L' from uint8 and 'I;16' from uint16.
     codes = np.ascontiguousarray(codes, dtype=params.storage_dtype)
     with Image.fromarray(codes) as im:
@@ -566,13 +577,15 @@ class CrushTileStats:
 
 
 def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, flip: bool = False,
-                       gain: float = 1.0, solved_gain: float | None = None) -> CrushTileStats:
+                       gain: float = 1.0, solved_gain: float | None = None,
+                       shade_text: str | None = None) -> CrushTileStats:
     """
     Crush one source tile file into a target PNG and return the tile's code histogram and clip counts.
 
     Top-level and picklable so process pools can run it. ``flip`` mirrors rows,
     matching ``Flip`` in ``ConvertImagesInDict`` (``xp.flip(image, 0)``).  ``gain`` is the divisor applied before
-    quantizing; ``solved_gain`` (gain-first imports) is recorded in the tile's chunk.
+    quantizing; ``solved_gain`` (gain-first imports) is recorded in the tile's chunk. ``shade_text``, the section's
+    ``nornir_shade`` chunk (``tile_shading.ShadeChunk``), is written with the tile when given.
     """
     image = load_raw_tile(source_path)
     if flip:
@@ -581,7 +594,8 @@ def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, 
     os.makedirs(os.path.dirname(target_path) or '.', exist_ok=True)
     codes = crush(image, params, gain)
     save_crushed_png(target_path, codes, params,
-                     None if solved_gain is None else crush_chunk_text(params, solved_gain, gain == solved_gain))
+                     None if solved_gain is None else crush_chunk_text(params, solved_gain, gain == solved_gain),
+                     shade_text)
     shifted = (np.asarray(image).astype(np.int64) if gain == 1.0 else gain_corrected_counts(image, gain)) - params.offset
     return CrushTileStats(code_histogram=np.bincount(codes.ravel(), minlength=params.max_code + 1),
                           clipped_high=int(np.count_nonzero(shifted >= (params.max_code + 1) * params.step)),

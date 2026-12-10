@@ -30,12 +30,17 @@ float32 plus its counts (about 330 MB for an 853-tile section); a section that w
 
 Coordinates: row 0 of a tile array is its top (y = -1), column 0 its left (x = -1); pixel centres sit at
 ``(index + 0.5) / size * 2 - 1``. Host-only: NumPy.
+
+Each crushed tile of a section with a recorded field also carries it in its own ``nornir_shade`` PNG chunk (James,
+q001411, 2026-12-10), so the field travels with the image; the filter attributes stay nornir's source of truth. The
+chunk format, for readers outside nornir, is under :data:`SHADE_PNG_TEXT_KEY`.
 """
 from __future__ import annotations
 
 import dataclasses
 import functools
 import hashlib
+import json
 import math
 import threading
 from collections.abc import Iterable, Mapping
@@ -347,6 +352,106 @@ def applied_checksum(attributes: Mapping[str, str]) -> str | None:
     if applied_coefficients(attributes) is None:
         return None
     return attributes.get('TileShadingChecksum')
+
+
+#: Keyword of the PNG ``tEXt`` chunk that carries a section's shade field in each of its crushed tiles (format 1)::
+#:
+#:     {"checksum": "<TileShadingChecksum>", "coefficients": [c0, c1, c2, c3, c4, c5],
+#:      "coordinates": "<SHADE_COORDINATES>", "flagged": true, "terms": ["1", "x", "y", "x^2", "xy", "y^2"],
+#:      "version": 1}
+#:
+#: - ``coefficients``: the field ``f(x, y) = c0 + c1 x + c2 y + c3 x^2 + c4 x y + c5 y^2`` (``terms`` order), the
+#:   section's degree-2 surface normalized to mean 1 over the tile; the filter's ``TileShading`` values, exactly.
+#: - ``coordinates``: x and y of the pixel at row ``r``, column ``c`` of *this* image are
+#:   ``x = (c + 0.5) / width * 2 - 1`` and ``y = (r + 0.5) / height * 2 - 1``; row 0 is the PNG's top row, width and
+#:   height are this image's own. A tile at any pyramid level covers the same piece of the section as at level 1, so
+#:   the same six numbers serve every level, evaluated on that level's pixel grid.
+#: - ``flagged``: whether nornir corrects the section (:func:`flagged`). Assembled images and tilesets are divided by
+#:   the field only when it is true; a reader that wants to match them does the same. False: measured, and flat to
+#:   within a code.
+#: - ``checksum``: the filter's ``TileShadingChecksum``; equal on two tiles means the same field.
+#:
+#: Applying it, as Assemble and AssembleTiles do (``noise_crush.unit_gain_correction``, then
+#: ``noise_crush.apply_unit_shading``): from the same image's ``nornir_crush`` chunk take ``step``, ``offset``,
+#: ``bits`` (``max_code = 2**bits - 1``) and the TileGains ``gain`` (1 when absent), and let
+#: ``h = 0.5 + offset / step``. A stored code ``q`` holds counts ``(q + h) * step``; corrected for gain and shading,
+#:
+#:     counts' = (q + h) * step / (gain * f(x, y))
+#:     code'   = (q + h) / (gain * f(x, y)) - h        (same quanta; nornir writes rint(code') clipped to 0..max_code)
+#:
+#: Cost: ``f`` depends only on the image's size, so evaluate ``inv = 1 / f`` once per section and tile size (nornir:
+#: :func:`inverse_field`, float32, cached; all tiles of a level share one size), never per tile. Per tile, ``a[q] =
+#: (q + h) / gain`` is a table of ``2**bits`` entries; per pixel the correction is then one multiply-add,
+#: ``code' = a[q] * inv[r, c] - h``. nornir works the same in float32 on ``unit = q / max_code``: the gain gives
+#: ``unit = a[q] / max_code - k``, then ``unit' = (unit + k) * inv - k`` with ``k = h / max_code``.
+#:
+#: Written by the import (gain-first sections, as each tile is written) and by TileGains (every level of every
+#: section with a recorded field, spliced in without re-encoding pixels); BuildTilePyramids copies it to each level it
+#: builds. Exported tilesets carry no ``nornir_shade`` chunk: their pixels already have the correction.
+SHADE_PNG_TEXT_KEY = 'nornir_shade'
+#: Version of the ``nornir_shade`` chunk format above.
+SHADE_CHUNK_VERSION = 1
+#: Names of :data:`TERMS` as the chunk lists them.
+SHADE_TERM_NAMES: tuple[str, ...] = ('1', 'x', 'y', 'x^2', 'xy', 'y^2')
+#: The coordinate convention, as the chunk states it.
+SHADE_COORDINATES = ('x = (column + 0.5) / width * 2 - 1, y = (row + 0.5) / height * 2 - 1; '
+                     'row 0 is the top row; width and height are this image\'s')
+
+
+@dataclasses.dataclass(frozen=True)
+class ShadeChunk:
+    """The content of a tile's ``nornir_shade`` chunk (:data:`SHADE_PNG_TEXT_KEY`)."""
+    coefficients: tuple[float, ...]
+    flagged: bool
+    checksum: str
+    version: int = SHADE_CHUNK_VERSION
+
+    def to_text(self) -> str:
+        """The chunk's JSON text (keys sorted, so equal fields give equal bytes)."""
+        return json.dumps({'version': self.version, 'terms': list(SHADE_TERM_NAMES),
+                           'coefficients': [float(c) for c in self.coefficients],
+                           'coordinates': SHADE_COORDINATES, 'flagged': bool(self.flagged),
+                           'checksum': self.checksum}, sort_keys=True)
+
+    @classmethod
+    def from_text(cls, text: str) -> ShadeChunk:
+        """Parse a chunk's JSON text; ValueError for a format version this code does not know or a wrong term count."""
+        values = json.loads(text)
+        version = int(values.get('version', 0))
+        if version != SHADE_CHUNK_VERSION:
+            raise ValueError(f"nornir_shade chunk version {version} is not {SHADE_CHUNK_VERSION}")
+        coefficients = tuple(float(c) for c in values['coefficients'])
+        if len(coefficients) != len(TERMS):
+            raise ValueError(f"nornir_shade chunk has {len(coefficients)} coefficients, not {len(TERMS)}")
+        return cls(coefficients=coefficients, flagged=bool(values['flagged']), checksum=str(values['checksum']),
+                   version=version)
+
+
+def shade_chunk_from_attributes(attributes: Mapping[str, str]) -> ShadeChunk | None:
+    """
+    The ``nornir_shade`` chunk of a filter's tiles, from its recorded field (``TileShading``, ``TileShadingFlagged``,
+    ``TileShadingChecksum``); None when the filter has no complete record (its tiles carry no chunk).
+    """
+    text = attributes.get('TileShading')
+    flag = attributes.get('TileShadingFlagged')
+    checksum = attributes.get('TileShadingChecksum')
+    if not text or flag is None or not checksum:
+        return None
+    coefficients = parse_coefficients(text)
+    if len(coefficients) != len(TERMS):
+        raise ValueError(f"TileShading has {len(coefficients)} coefficients, not {len(TERMS)}: {text}")
+    return ShadeChunk(coefficients=coefficients, flagged=flag == 'True', checksum=checksum)
+
+
+def shade_chunk_text_from_attributes(attributes: Mapping[str, str]) -> str | None:
+    """:meth:`ShadeChunk.to_text` of :func:`shade_chunk_from_attributes`, or None."""
+    chunk = shade_chunk_from_attributes(attributes)
+    return None if chunk is None else chunk.to_text()
+
+
+def shade_chunk_checksum(text: str | None) -> str | None:
+    """Digest of a chunk's text (what a filter records once every tile carries it), None for no chunk."""
+    return None if text is None else hashlib.md5(text.encode('latin-1')).hexdigest()
 
 
 def max_difference(a: Iterable[float], b: Iterable[float], size: int = 65) -> float:

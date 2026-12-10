@@ -51,11 +51,14 @@ import zlib
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
+import nornir_shared.files
 import numpy as np
 import scipy.sparse
 import scipy.sparse.csgraph
 import scipy.sparse.linalg
 from numpy.typing import NDArray
+
+from nornir_imageregistration import io_retry, tile_shading
 
 #: A tile with no overlap that agrees with the consensus takes its gain from its own overlaps (the median over the
 #: neighbours' gains) only when that estimate is a clearly dim tile: a misplaced tile compares unrelated tissue and
@@ -735,15 +738,10 @@ def stamp_gain_png(path: str, gain: float) -> bool:
         if found is None:
             return False
         pos, length, values = found
-        rounded = round(float(gain), 6)
-        if values.get('gain') == rounded:
+        values = _values_with_gain(values, gain)
+        if values is None:
             return False
-        values['gain'] = rounded
-        values['effective_step'] = values['step'] / rounded
-        values['effective_offset'] = (values['step'] / 2.0 + values['offset']) / rounded
-        text = b'tEXt' + CRUSH_PNG_TEXT_KEY.encode('latin-1') + b'\0' + \
-            json.dumps(values, sort_keys=True).encode('latin-1')
-        chunk = struct.pack('>I', len(text) - 4) + text + struct.pack('>I', zlib.crc32(text) & 0xFFFFFFFF)
+        chunk = _text_chunk(CRUSH_PNG_TEXT_KEY, json.dumps(values, sort_keys=True))
         temp_path = path + '.gainstamp'
         with open(temp_path, 'wb') as out:
             f.seek(0)
@@ -754,3 +752,112 @@ def stamp_gain_png(path: str, gain: float) -> bool:
     # Replace after the source is closed: Windows cannot replace an open file.
     os.replace(temp_path, path)
     return True
+
+
+def _values_with_gain(values: dict, gain: float) -> dict | None:
+    """A ``nornir_crush`` chunk's JSON with ``gain`` and its effective step and offset; None when it has that gain."""
+    rounded = round(float(gain), 6)
+    if values.get('gain') == rounded:
+        return None
+    values = dict(values)
+    values['gain'] = rounded
+    values['effective_step'] = values['step'] / rounded
+    values['effective_offset'] = (values['step'] / 2.0 + values['offset']) / rounded
+    return values
+
+
+def _text_chunk(key: str, text: str) -> bytes:
+    """A whole PNG ``tEXt`` chunk (length, type, keyword, text, CRC); both strings must be Latin-1."""
+    body = b'tEXt' + key.encode('latin-1') + b'\0' + text.encode('latin-1')
+    return struct.pack('>I', len(body) - 4) + body + struct.pack('>I', zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def _header_chunks(f, path: str) -> tuple[list[tuple[bytes, bytes]], int]:
+    """
+    The chunks of the open PNG ``f`` before its first ``IDAT``, as (type, whole chunk bytes), and that ``IDAT``'s
+    offset. Reads a few hundred bytes per tile, not its pixel data. ValueError for a file that is not a PNG or has no
+    image data.
+    """
+    if f.read(len(_PNG_SIGNATURE)) != _PNG_SIGNATURE:
+        raise ValueError(f'Not a PNG file: {path}')
+    pos = len(_PNG_SIGNATURE)
+    chunks: list[tuple[bytes, bytes]] = []
+    while True:
+        header = f.read(8)
+        if len(header) < 8:
+            raise ValueError(f'No image data in PNG file: {path}')
+        length, chunk_type = struct.unpack('>I4s', header)
+        if chunk_type == b'IDAT':
+            return chunks, pos
+        rest = f.read(length + 4)
+        if len(rest) < length + 4:
+            raise ValueError(f'Truncated PNG chunk in {path}')
+        chunks.append((chunk_type, header + rest))
+        pos += 12 + length
+
+
+def _stamp_chunks_once(path: str, gain: float | None, shade_text: str | None) -> tuple[bool, bool, os.stat_result]:
+    """
+    One attempt of :func:`stamp_tile_chunks`: (file rewritten, ``nornir_crush`` chunk changed, the file's stat before).
+    """
+    with open(path, 'rb', buffering=_HEADER_BUFFER_BYTES) as f:
+        chunks, data_at = _header_chunks(f, path)
+        before = os.fstat(f.fileno())
+    shade_key = tile_shading.SHADE_PNG_TEXT_KEY.encode('latin-1')
+    crush_key = CRUSH_PNG_TEXT_KEY.encode('latin-1')
+    kept: list[bytes] = []
+    shade_found: list[bytes] = []
+    crush_changed = False
+    for chunk_type, raw in chunks:
+        if chunk_type == b'tEXt':
+            key, _, text = raw[8:-4].partition(b'\0')
+            if key == shade_key:
+                shade_found.append(text)
+                continue  # re-added after the other header chunks
+            if key == crush_key and gain is not None:
+                values = _values_with_gain(json.loads(text.decode('latin-1')), gain)
+                if values is not None:
+                    raw = _text_chunk(CRUSH_PNG_TEXT_KEY, json.dumps(values, sort_keys=True))
+                    crush_changed = True
+        kept.append(raw)
+    wanted = [] if shade_text is None else [shade_text.encode('latin-1')]
+    if not crush_changed and shade_found == wanted:
+        return False, False, before
+    if shade_text is not None:
+        kept.append(_text_chunk(tile_shading.SHADE_PNG_TEXT_KEY, shade_text))
+    # Contexts exit in reverse order: both files are closed before the replace (Windows cannot replace an open file).
+    with nornir_shared.files.replace_when_written(path) as temp_path, open(path, 'rb') as source, \
+            open(temp_path, 'wb') as out:
+        out.write(_PNG_SIGNATURE)
+        for raw in kept:
+            out.write(raw)
+        source.seek(data_at)
+        shutil.copyfileobj(source, out, 1 << 20)
+    return True, crush_changed, before
+
+
+def stamp_tile_chunks(path: str, gain: float | None, shade_text: str | None) -> bool:
+    """
+    Give a crushed tile the TileGains ``gain`` in its ``nornir_crush`` chunk (as :func:`stamp_gain_png`; None leaves
+    that chunk alone) and *shade_text* as its ``nornir_shade`` chunk (``tile_shading.SHADE_PNG_TEXT_KEY``; None removes
+    one), in one rewrite and without decoding pixels: the chunks before the image data are rebuilt, the image data and
+    everything after it are copied byte for byte. Returns False, and leaves the file untouched, when it already holds
+    both; deciding that reads only the chunks before the first ``IDAT``.
+
+    The new file is written beside the tile and renamed onto it (``nornir_shared.files.replace_when_written``), and the
+    whole attempt is retried on transient share errors (``nornir_shared.files.TRANSIENT_READ_ERRNOS``: EAGAIN, EBUSY,
+    EMFILE, EIO ...) on the write schedule of ``io_retry``. When only the ``nornir_shade`` chunk changed the tile keeps
+    its modification and access times (``os.utime``): its pixels and gain are unchanged, so nothing downstream should
+    see it as new. A changed gain gives the file a new time, as :func:`stamp_gain_png` does: the gain changes what
+    viewers display. Host-only: file I/O.
+    """
+    def attempt() -> tuple[bool, bool, os.stat_result]:
+        return _stamp_chunks_once(path, gain, shade_text)
+
+    changed, crush_changed, before = nornir_shared.files.retry_transient_read(
+        attempt, path, attempts=io_retry.WRITE_ATTEMPTS, base_delay_s=io_retry.WRITE_BASE_DELAY)
+    if changed and not crush_changed:
+        nornir_shared.files.retry_transient_read(
+            lambda: os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns)), path,
+            attempts=io_retry.WRITE_ATTEMPTS, base_delay_s=io_retry.WRITE_BASE_DELAY)
+    return changed
