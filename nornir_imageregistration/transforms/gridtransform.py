@@ -1100,7 +1100,9 @@ class GridTransform_GPUComponent(ITransformScaling, ITransformRelativeScaling, I
             points,
             scipy_flag_attr='_scipy_inverse_interp',
             interpolator_property='InverseInterpolator',
-            output_dtype=points.dtype,
+            # Integer pixel queries (assembly's GetROICoords) get float64, as from SciPy: casting to the query dtype
+            # truncated source coordinates to whole pixels and made NaN (outside the grid) INT_MIN, a finite value.
+            output_dtype=points.dtype if points.dtype.kind == 'f' else np.float64,
         )
 
     @property
