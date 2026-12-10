@@ -30,6 +30,7 @@ Coordinates: row 0 of a tile array is its top (y = -1), column 0 its left (x = -
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import threading
 from collections.abc import Iterable, Mapping
@@ -204,6 +205,48 @@ def evaluate(coefficients: Iterable[float], height: int, width: int) -> NDArray:
     for (i, j), coefficient in zip(TERMS, c):
         out += coefficient * (x ** i) * (y ** j)
     return out
+
+
+@functools.lru_cache(maxsize=4)
+def inverse_field(coefficients: tuple[float, ...], height: int, width: int) -> NDArray:
+    """
+    ``1 / field`` of normalized coefficients on a ``height`` x ``width`` tile (float32, read-only), the factor a
+    reader divides a tile by (phase 2: ``noise_crush.apply_unit_shading``).
+
+    Cached: every tile of a level has one shape, so the surface is evaluated once per level, not once per tile (a
+    level-1 tile of 4096 x 4096 costs about 0.3 s to evaluate and 64 MB; at most four are kept). A field that is not
+    positive everywhere is not a shade field (a recorded one is within a few percent of 1): ValueError, rather than an
+    assembled image divided by zero or a negative number.
+    """
+    field = evaluate(coefficients, int(height), int(width))
+    if not np.all(np.isfinite(field)) or float(field.min()) <= 0.0:
+        raise ValueError(f"Shade field {format_coefficients(coefficients)} is not positive over the tile")
+    inverse = (1.0 / field).astype(np.float32)
+    inverse.flags.writeable = False
+    return inverse
+
+
+def applied_coefficients(attributes: Mapping[str, str]) -> tuple[float, ...] | None:
+    """
+    The coefficients a reader divides a filter's tiles by: the recorded ``TileShading`` when ``TileShadingFlagged`` is
+    True (range above :data:`FLAG_RANGE_QUANTA`, judged when it was recorded), otherwise None (nothing applied).
+    """
+    if attributes.get('TileShadingFlagged') != 'True':
+        return None
+    text = attributes.get('TileShading')
+    if not text:
+        return None
+    coefficients = parse_coefficients(text)
+    if len(coefficients) != len(TERMS):
+        raise ValueError(f"TileShading has {len(coefficients)} coefficients, not {len(TERMS)}: {text}")
+    return coefficients
+
+
+def applied_checksum(attributes: Mapping[str, str]) -> str | None:
+    """``TileShadingChecksum`` of the field a reader applies (see :func:`applied_coefficients`), else None."""
+    if applied_coefficients(attributes) is None:
+        return None
+    return attributes.get('TileShadingChecksum')
 
 
 def max_difference(a: Iterable[float], b: Iterable[float], size: int = 65) -> float:

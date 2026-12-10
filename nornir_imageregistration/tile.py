@@ -4,6 +4,7 @@ Created on Feb 21, 2014
 @author: u0490822
 """
 
+from collections.abc import Sequence
 from typing import Tuple
 
 import numpy as np
@@ -41,6 +42,7 @@ class Tile:
     _fftimage: NDArray | None  # The FFT of the padded image data
     _imagepath: str | None  # The path to the image data, may be None if an image array is passed to constructor
     _value_scale: float | None  # Fixed divisor for integer pixels (crushed codes, gain applied); None divides by the dtype's maximum
+    _shading: tuple[float, ...] | None = None  # Section shade field the crushed codes are divided by (tile_shading); None: none
 
     @property
     def MappedBoundingBox(self) -> nornir_imageregistration.Rectangle:
@@ -105,7 +107,8 @@ class Tile:
                 self._image = nornir_imageregistration.LoadImage(self._imagepath,
                                                                  dtype=nornir_imageregistration.default_image_dtype(),
                                                                  value_scale=self._value_scale,
-                                                                 crush_gain=self._value_scale is not None)
+                                                                 crush_gain=self._value_scale is not None,
+                                                                 crush_shading=self._shading)
             except IOError:
                 prettyoutput.LogErr(f'Unable to load {self._imagepath}')
                 raise
@@ -255,7 +258,8 @@ class Tile:
                  imagepath: str | NDArray,
                  image_to_source_space_scale: float,
                  ID: int | None,
-                 value_scale: float | None = None):
+                 value_scale: float | None = None,
+                 shading: Sequence[float] | None = None):
         """
         :param transform: The transform object
         :param imagepath: Full path to the image to be transformed.  This can also be a NumPy or CuPy ndarray for testing purposes, but the tile will not marshall across process boundaries.
@@ -265,6 +269,9 @@ class Tile:
         :param value_scale: Divide integer pixels by this fixed value when loading instead of the dtype's maximum,
         so every tile keeps the same value unit (crushed codes). The tile's gain from its ``nornir_crush`` chunk is
         applied too, so assembled codes are gain-corrected with gain 1. None divides by the dtype's maximum.
+        :param shading: With value_scale, the section's shade field (normalized ``tile_shading`` coefficients) the
+        codes are also divided by, evaluated at this image's size (plan ``tile_shading_correction``, phase 2). None,
+        the default, applies none.
         """
 
         if transform is None:
@@ -279,6 +286,7 @@ class Tile:
 
         self._transform = transform
         self._value_scale = value_scale
+        self._shading = None if shading is None or value_scale is None else tuple(float(c) for c in shading)
 
         if isinstance(imagepath, str):
             self._imagepath = imagepath
@@ -312,7 +320,7 @@ class Tile:
         odict = {'_transform': self._transform, '_imagepath': self._imagepath,
                  '_source_bounding_box': self._source_bounding_box, '_target_bounding_box': self._target_bounding_box,
                  'image_to_source_space_scale': self.image_to_source_space_scale, '_image_size': self._image_size,
-                 '_ID': self._ID, '_value_scale': self._value_scale}
+                 '_ID': self._ID, '_value_scale': self._value_scale, '_shading': self._shading}
 
         return odict
 

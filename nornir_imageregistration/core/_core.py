@@ -2528,7 +2528,7 @@ def SaveImage_JPeg2000(ImageFullPath, image, tile_dim=None):
 #
 
 def _LoadImageByExtension(ImageFullPath: str, dtype: DTypeLike | None, value_scale: float | None = None,
-                          crush_gain: bool = False):
+                          crush_gain: bool = False, crush_shading: Sequence[float] | None = None):
     """Load an image, retrying when the filesystem asks us to try again.
 
     CIFS returns ``EAGAIN`` (errno 11) when too many opens are in flight, and ``ECONNABORTED``/``EIO`` while the
@@ -2537,14 +2537,15 @@ def _LoadImageByExtension(ImageFullPath: str, dtype: DTypeLike | None, value_sca
     """
     try:
         return nornir_shared.files.retry_transient_read(
-            lambda: _load_image_by_extension_once(ImageFullPath, dtype, value_scale, crush_gain), ImageFullPath)
+            lambda: _load_image_by_extension_once(ImageFullPath, dtype, value_scale, crush_gain, crush_shading),
+            ImageFullPath)
     except OSError as exc:
         prettyoutput.LogErr("IO error loading image {0}\n{1}".format(ImageFullPath, exc))
         raise
 
 
 def _load_image_by_extension_once(ImageFullPath: str, dtype: DTypeLike | None, value_scale: float | None = None,
-                                  crush_gain: bool = False):
+                                  crush_gain: bool = False, crush_shading: Sequence[float] | None = None):
     """
     Loads an image file and returns an ndarray of dtype
     :param dtype dtype: Numpy datatype of returned array. If the type is a float then the returned array is in the range 0 to 1.  Otherwise it is whatever pillow and numpy decide.
@@ -2552,6 +2553,8 @@ def _load_image_by_extension_once(ImageFullPath: str, dtype: DTypeLike | None, v
         (255 for 8-bit, 65535 for 16-bit)
     :param crush_gain: With value_scale, apply the gain in the image's ``nornir_crush`` chunk (see
         ``noise_crush.unit_gain_correction``)
+    :param crush_shading: With value_scale, also divide a crushed tile by this shade field (the section's normalized
+        ``tile_shading`` coefficients; ``noise_crush.apply_unit_shading``). None applies none.
     """
     (root, ext) = os.path.splitext(ImageFullPath)
 
@@ -2595,6 +2598,11 @@ def _load_image_by_extension_once(ImageFullPath: str, dtype: DTypeLike | None, v
                             if correction is not None:
                                 image *= correction[0]
                                 image += correction[1]
+
+                        if crush_shading is not None and value_scale is not None:
+                            nornir_imageregistration.noise_crush.apply_unit_shading(
+                                image, getattr(im, 'text', {}).get(nornir_imageregistration.noise_crush.PNG_TEXT_KEY),
+                                crush_shading)
                     elif nornir_imageregistration.IsFloatArray(dtype):
                         # Ensure data is in the range 0 to 1 for floating types
                         if im.mode[0] == 'F':
@@ -2634,7 +2642,8 @@ def LoadImage(ImageFullPath: str,
               dtype: DTypeLike | None = None,
               backend: Literal["numpy", "cupy"] | None = None,
               value_scale: float | None = None,
-              crush_gain: bool = False):
+              crush_gain: bool = False,
+              crush_shading: Sequence[float] | None = None):
     """
     Loads an image converts to greyscale, masks it, and removes extrema pixels.
 
@@ -2647,6 +2656,8 @@ def LoadImage(ImageFullPath: str,
         dtype's maximum (255 for 8-bit, 65535 for 16-bit), so tiles that share a value unit (crushed codes) keep it.
         None uses the dtype's maximum, so tiles of a mosaic always share one scale.
     :param crush_gain: With value_scale, correct a crushed tile by the gain recorded in its ``nornir_crush`` chunk.
+    :param crush_shading: With value_scale, also divide a crushed tile by this shade field (normalized
+        ``tile_shading`` coefficients of its section). None, the default, applies none.
     :returns: Loaded image.  Masked areas and extrema pixel values are replaced with gaussian noise matching the median and std. dev. of the unmasked image.
     :rtype: ndimage
     """
@@ -2661,7 +2672,7 @@ def LoadImage(ImageFullPath: str,
 
     (root, ext) = os.path.splitext(ImageFullPath)
 
-    image = _LoadImageByExtension(ImageFullPath, dtype, value_scale, crush_gain)
+    image = _LoadImageByExtension(ImageFullPath, dtype, value_scale, crush_gain, crush_shading)
 
     if not MaxDimension is None:
         scalar = ScalarForMaxDimension(MaxDimension, image.shape)

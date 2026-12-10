@@ -7,6 +7,7 @@ import logging
 import os
 import time
 import typing
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -61,10 +62,13 @@ def tile_id_from_filename(path: str, default: int) -> int:
 
 
 def CreateFromMosaic(mosaic: str | nornir_imageregistration.mosaic.Mosaic, image_folder: str,
-                     image_to_source_space_scale: float, tile_value_scale: float | None = None) -> MosaicTileset:
+                     image_to_source_space_scale: float, tile_value_scale: float | None = None,
+                     tile_shading: Sequence[float] | None = None) -> MosaicTileset:
     """
     :param mosaic: The mosaic we are pulling transforms and image filenames from
     :param tile_value_scale: Fixed divisor for integer tile pixels (see :class:`Tile`); None divides by the dtype's maximum
+    :param tile_shading: With tile_value_scale, the section's shade field every tile is divided by (normalized
+        ``tile_shading`` coefficients; see :class:`Tile`). None, the default, applies none.
     :param image_to_source_space_scale: Multiplier from image pixel coordinates to the transform's source space
     coordinates.  It is the image's downsample factor, so it is >= 1: if downsampled-by-4 images are used and the
     transform is at full resolution, as is customary, this value is 4 (not 0.25).
@@ -98,7 +102,8 @@ def CreateFromMosaic(mosaic: str | nornir_imageregistration.mosaic.Mosaic, image
 
         tile = nornir_imageregistration.tile.Tile(transfrom, filename,
                                                   image_to_source_space_scale=image_to_source_space_scale,
-                                                  ID=tile_number, value_scale=tile_value_scale)
+                                                  ID=tile_number, value_scale=tile_value_scale,
+                                                  shading=tile_shading)
         obj[tile_number] = tile
 
     return obj

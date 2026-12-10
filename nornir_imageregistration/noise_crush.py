@@ -32,6 +32,7 @@ from numpy.typing import DTypeLike, NDArray
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
+from nornir_imageregistration import tile_shading
 from nornir_imageregistration.io_retry import (
     WRITE_ATTEMPTS,
     WRITE_BASE_DELAY,
@@ -483,6 +484,34 @@ def unit_gain_correction(chunk_text: str | None) -> tuple[float, float] | None:
     params = CrushParams.from_json(chunk_text)
     half_step_and_offset = 0.5 + params.offset / params.step  # in codes
     return 1.0 / gain, half_step_and_offset * (1.0 / gain - 1.0) / params.max_code
+
+
+def apply_unit_shading(image: NDArray, chunk_text: str | None, coefficients: Sequence[float]) -> bool:
+    """
+    Divide, in place, a crushed tile loaded as ``code / max_code`` (gain already applied) by the section's shade field
+    (``tile_shading``; plan ``tile_shading_correction``, phase 2). False, and ``image`` unchanged, when the tile has no
+    ``nornir_crush`` chunk (nothing to convert codes with).
+
+    The counts of a gain-corrected code are ``(code + h) * step`` with ``h = 0.5 + offset / step``; divided by the
+    field ``f`` and written back as codes of the same quanta, ``unit`` becomes ``(unit + k) / f - k`` with
+    ``k = h / max_code``: the per-pixel form of :func:`unit_gain_correction`. ``coefficients`` are the normalized field
+    (mean 1 over the tile), evaluated on the tile's own shape whatever its level. A float16 image (assembly's dtype) is
+    worked in float32 and written back once: faster than mixed-precision in-place arithmetic and no float16 rounding
+    between the steps. Host-only (NumPy).
+    """
+    if not chunk_text:
+        return False
+    params = CrushParams.from_json(chunk_text)
+    inverse = tile_shading.inverse_field(tuple(float(c) for c in coefficients), int(image.shape[0]),
+                                         int(image.shape[1]))
+    k = np.float32((0.5 + params.offset / params.step) / params.max_code)
+    work = image if image.dtype.itemsize >= 4 else image.astype(np.float32)
+    work += k
+    work *= inverse
+    work -= k
+    if work is not image:
+        image[...] = work
+    return True
 
 
 #: Raw-tile reads retry transient share errors (EBUSY/EAGAIN) this many times in all, waiting
