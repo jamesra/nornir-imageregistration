@@ -1,13 +1,19 @@
 """Regression for #187: warn when existing pyramid sources fail to load."""
 from __future__ import annotations
 
+import builtins
+import errno
+import functools
 import logging
 import os
 import tempfile
 import unittest
+from unittest import mock
 
+import numpy
 from PIL import Image
 
+import nornir_shared.files
 from nornir_imageregistration import tileset_functions
 
 
@@ -64,6 +70,56 @@ class TestPyramidIncompleteLoadWarning(unittest.TestCase):
                 )
 
             self.assertTrue(os.path.isfile(output_path))
+
+
+class TestPyramidSourceOnABusyShare(unittest.TestCase):
+    """RC1_Crush 322 on build2: the SMB server ran out of open handles (EMFILE through the CIFS client) while a
+    pyramid level read its sources from the share. A refused quadrant is not empty space."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = temp.name
+        self.quadrants = {}
+        for name, value in (('tl', 40), ('tr', 80), ('bl', 120), ('br', 200)):
+            path = os.path.join(self.dir, f'{name}.png')
+            Image.new('L', (64, 64), value).save(path)
+            self.quadrants[name] = path
+        # Two attempts, no waits: the retry schedule itself is nornir_shared's and tested there.
+        fast_retry = functools.partial(nornir_shared.files.retry_transient_read, attempts=2, base_delay_s=0)
+        patcher = mock.patch.object(nornir_shared.files, 'retry_transient_read', fast_retry)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _build(self, output_name: str, refusals: int) -> str:
+        """Build the tile while opening br.png for reading fails with EMFILE *refusals* times."""
+        output_path = os.path.join(self.dir, output_name)
+        real_open = builtins.open
+        left = [refusals]
+
+        def busy_open(file, mode='r', *args, **kwargs):
+            if isinstance(file, str) and file.endswith('br.png') and 'r' in mode and left[0] > 0:
+                left[0] -= 1
+                raise OSError(errno.EMFILE, 'Too many open files', file)
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch('builtins.open', busy_open):
+            tileset_functions.CreateOneTilesetTileWithPillow(
+                (64, 64), TopLeft=self.quadrants['tl'], TopRight=self.quadrants['tr'],
+                BottomLeft=self.quadrants['bl'], BottomRight=self.quadrants['br'], OutputFileFullPath=output_path)
+        return output_path
+
+    def test_a_refused_quadrant_is_read_again(self) -> None:
+        expected = self._build('expected.png', refusals=0)
+        retried = self._build('retried.png', refusals=1)
+        with Image.open(expected) as want, Image.open(retried) as got:
+            numpy.testing.assert_array_equal(numpy.asarray(got), numpy.asarray(want))
+
+    def test_a_quadrant_the_share_keeps_refusing_fails_the_tile(self) -> None:
+        with self.assertRaises(OSError) as raised:
+            self._build('refused.png', refusals=10)
+        self.assertEqual(raised.exception.errno, errno.EMFILE)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'refused.png')))
 
 
 if __name__ == '__main__':

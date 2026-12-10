@@ -115,6 +115,28 @@ def find_missing_lineage_parent_tiles(
     return sorted(expected - actual)
 
 
+def _read_tile_bytes(path: str) -> bytes | None:
+    """A tile file's bytes in one read, or None when it does not exist (an absent quadrant at the mosaic's edge).
+
+    Transient share errors (``nornir_shared.files.TRANSIENT_READ_ERRNOS``, EMFILE when the SMB server is out of open
+    handles among them) are retried, and if they persist they propagate: a quadrant the share refused is not empty
+    space, and treating it as absent would write a tile with a black quarter (RC1_Crush 322, build2, 2026-12-10). A
+    stat first (``os.path.isfile``) is not used: it opens a handle on CIFS too and reports a refusal as "no file".
+    Other errors (a directory, no permission) also read as absent, as before.
+    """
+    def read() -> bytes:
+        """Read the whole file."""
+        with open(path, 'rb') as f:
+            return f.read()
+
+    try:
+        return nornir_shared.files.retry_transient_read(read, path)
+    except OSError as e:
+        if e.errno in nornir_shared.files.TRANSIENT_READ_ERRNOS:
+            raise
+        return None
+
+
 def _copy_source_tile_local(src: str, dst: str) -> None:
     """Copy a present source tile into the local cache, with network retries."""
     if not os.path.isfile(src):
@@ -447,10 +469,11 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
             """
             # Absent quadrants are normal at mosaic edges; only warn when a path exists
             # but cannot be decoded (handled after the parallel load).
-            if not isinstance(tile_path, bytes) and not os.path.isfile(tile_path):
+            encoded = tile_path if isinstance(tile_path, bytes) else _read_tile_bytes(tile_path)
+            if encoded is None:
                 return None
             try:
-                with Image.open(io.BytesIO(tile_path) if isinstance(tile_path, bytes) else tile_path) as source:
+                with Image.open(io.BytesIO(encoded)) as source:
                     source.load()
                     img = source.copy()  # an owned buffer, without a tobytes round trip (#189)
                     crush_text = getattr(source, 'text', {}).get(PNG_TEXT_KEY)

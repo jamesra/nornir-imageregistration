@@ -182,16 +182,15 @@ class TestTheCacheIsStillUsed(unittest.TestCase):
     def test_a_cached_tile_is_read_from_the_cache(self):
         level = _Level(ALL_TILES)
         opened = []
-        real_open = Image.open
+        real_read = tileset_functions._read_tile_bytes  # every input file is read through it, then decoded
 
-        def tracking_open(path, *args, **kwargs):
-            if isinstance(path, (str, bytes, os.PathLike)):
-                opened.append(str(path))
-            return real_open(path, *args, **kwargs)
+        def tracking_read(path):
+            opened.append(str(path))
+            return real_read(path)
 
         try:
             import unittest.mock as mock
-            with mock.patch.object(Image, 'open', tracking_open):
+            with mock.patch.object(tileset_functions, '_read_tile_bytes', tracking_read):
                 level.build(workers=1)
             from_cache = [p for p in opened if os.path.normcase(level.temp_in) in os.path.normcase(p)]
             self.assertGreater(len(from_cache), 0)

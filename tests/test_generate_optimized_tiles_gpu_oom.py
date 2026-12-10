@@ -39,6 +39,7 @@ class TestStripOutOfMemoryRetry(unittest.TestCase):
         """Run with each strip assembly call numbered; a call listed in *failures_by_call* raises that error."""
         calls: list[int] = []
         resident_at_retry: list[list[bool]] = []
+        self.resident_at_retry = resident_at_retry  # readable when the run raises
 
         def assemble(FixedRegion=None, target_space_scale=None):
             call = len(calls)
@@ -83,6 +84,32 @@ class TestStripOutOfMemoryRetry(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             self._run({1: oom, 2: oom, 3: oom})
         self.assertIs(raised.exception, oom)
+
+    @staticmethod
+    def _pool_limit_oom(size: int, allocated: int, limit: int) -> Exception:
+        """CuPy's pool error when an allocation would pass the pool's limit; its message where CuPy is missing."""
+        out_of_memory_error = getattr(getattr(getattr(nornir_imageregistration.cp, 'cuda', None), 'memory', None),
+                                      'OutOfMemoryError', None)
+        if isinstance(out_of_memory_error, type):
+            return out_of_memory_error(size, allocated, limit)
+        return RuntimeError(f"cudaErrorMemoryAllocation: Out of memory allocating {size:,} bytes (allocated so far: "
+                            f"{allocated:,} bytes, limit set to: {limit:,} bytes).")
+
+    def test_a_strip_larger_than_the_pool_limit_is_not_retried(self) -> None:
+        """RC3 AssembleTiles on build2: a 981 MB strip against a 512 MB cap waited about 155 s in the retries before
+        the NumPy fallback; no wait can make it fit, so the error goes straight to the caller's fallback."""
+        oom = self._pool_limit_oom(1_028_653_056, 0, 536_870_912)
+        with self.assertRaises(type(oom)) as raised, self.assertLogs(mosaic_tileset.logger, 'WARNING'):
+            self._run({1: oom})
+        self.assertIs(raised.exception, oom)
+        self.assertEqual(self.resident_at_retry, [], "no cached-memory release and wait before giving up")
+
+    def test_a_strip_that_fits_the_pool_limit_alone_is_still_retried(self) -> None:
+        """Over the limit only together with what is allocated: dropping the decoded tiles can make room."""
+        expected, _, _ = self._run({})
+        yielded, calls, _ = self._run({1: self._pool_limit_oom(400_000_000, 300_000_000, 536_870_912)})
+        self.assertEqual(len(calls), 5, "the failed strip is assembled once more")
+        self.assertEqual([(t[0], t[1]) for t in yielded], [(t[0], t[1]) for t in expected])
 
     def test_another_error_is_not_retried(self) -> None:
         with self.assertRaises(ValueError):

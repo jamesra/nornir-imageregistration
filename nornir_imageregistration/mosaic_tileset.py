@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import copy
 import logging
 import os
+import re
 import time
 import typing
 from collections.abc import Sequence
@@ -28,6 +29,24 @@ _PREFETCH_WORKERS = 4
 # wait. Several assembly processes can share one GPU and each CuPy pool keeps its peak, so the memory is often free
 # a little later; the waits give another process time to finish its strip. After the last wait the error is raised.
 _GPU_OOM_RETRY_WAITS_S: tuple[float, ...] = (5.0, 30.0, 120.0)
+
+# CuPy's pool OutOfMemoryError text when a limit is set (CuPy 14: "Out of memory allocating N bytes
+# (allocated so far: M bytes, limit set to: L bytes).").
+_POOL_LIMIT_OOM = re.compile(r'allocating ([\d,]+) bytes \(allocated so far: [\d,]+ bytes, limit set to: ([\d,]+) bytes\)')
+
+
+def _request_exceeds_pool_limit(exc: BaseException) -> bool:
+    """True if *exc* is the CuPy pool refusing one allocation larger than the pool's own limit.
+
+    No wait can make room for it, so the strip is not retried (RC3 AssembleTiles on build2, 2026-12-10: a 981 MB
+    strip against a 512 MB cap spent about 155 s in the retries before the NumPy fallback). An allocation that only
+    passes the limit together with what is already allocated is still retried: dropping the decoded tiles frees some.
+    """
+    match = _POOL_LIMIT_OOM.search(str(exc))
+    if match is None:
+        return False
+    size, limit = (int(g.replace(',', '')) for g in match.groups())
+    return 0 < limit < size
 
 
 def _is_gpu_out_of_memory(exc: BaseException) -> bool:
@@ -493,7 +512,12 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
                                 working_image, working_mask = task.result()
                                 break
                             except Exception as exc:
-                                if not use_cp or not _is_gpu_out_of_memory(exc)                                         or oom_retries >= len(_GPU_OOM_RETRY_WAITS_S):
+                                if not use_cp or not _is_gpu_out_of_memory(exc) \
+                                        or oom_retries >= len(_GPU_OOM_RETRY_WAITS_S):
+                                    raise
+                                if _request_exceeds_pool_limit(exc):
+                                    logger.warning("GPU strip at column %d needs more than the CuPy pool's limit; "
+                                                   "not retrying it (%s)", iColumn, exc)
                                     raise
                             # CuPy strips assemble one at a time, so nothing else of this process is on the GPU but
                             # the decoded tile images. Stop prefetching, drop every decoded image (the strip reloads
