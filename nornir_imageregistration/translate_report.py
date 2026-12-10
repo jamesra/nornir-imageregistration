@@ -20,7 +20,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import nornir_pools
@@ -29,9 +29,10 @@ from numpy.typing import NDArray
 from scipy import stats
 
 import nornir_imageregistration
+from nornir_imageregistration import masked_correlation
 from nornir_imageregistration.settings.mosaic_tile_offset import TileOffset
 
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 
 # Groups smaller than this are reported but never flagged. A blank resin tile or a corner tile
 # with too little texture routinely ends up alone; flagging those would bury the joins that matter.
@@ -60,6 +61,22 @@ MIN_FLAGGED_JOIN_PAIRS = 2
 # separated by a strip of poorly matched tiles). RC3 0800 has none: 849 of 853 tiles in one group.
 MIN_SECONDARY_BLOCK_TILES = 10
 
+# A seam is flagged only when the images say its tiles are misplaced: at least MIN_FLAGGED_JOIN_PAIRS
+# of its overlaps have a clean best match (peak ratio at least SEAM_CLEAN_PEAK_RATIO) more than
+# SEAM_MISPLACED_PX full-res px from where the two tiles are placed. A low NCC alone is not evidence:
+# bland tissue, or the two halves of a capture taken ~80 min apart (Dominic 2616562-66, 2026-12-10),
+# lowers it on tiles that are placed right. Calibrated on RC1 0004 with each pair's whole tiles
+# searched at SCORE_DOWNSAMPLE: 297 overlaps within 128 px of their peak had peak ratio 1.45-6.4
+# (5th percentile 1.97); pairs with no match anywhere (no texture in common) had 1.01-1.11. The
+# distance is the rescue skill's misplacement count (">128 px from the best peak"); a relaxed layout
+# sits a median 9-14 px from its peaks, and the Dominic seam pairs that had a peak sat 50-70 px off.
+SEAM_MISPLACED_PX = 128.0
+SEAM_CLEAN_PEAK_RATIO = 1.3
+
+# The whole-tile search scores shifts whose overlap holds at least this fraction of a tile, so a
+# block misplaced by most of a tile (RC3 1637: thousands of px) is still found.
+SEAM_MIN_OVERLAP_FRACTION = 0.05
+
 
 @dataclasses.dataclass
 class FailedPair:
@@ -81,18 +98,55 @@ class JoinCheck:
 
 
 @dataclasses.dataclass
+class SeamPeak:
+    """Where the best match of a seam overlap lies, searched over the two whole tiles.
+
+    dy, dx: how much further B must move from A than the layout places it for the best match,
+    full-res px. peak_ratio: the best match's significance over the next best's (1 when no match
+    stands out). ncc: the masked NCC at the best match; None when no shift could be scored (JSON has
+    no NaN).
+    """
+    A: int
+    B: int
+    dy: float
+    dx: float
+    peak_ratio: float
+    ncc: float | None
+
+    @property
+    def distance_px(self) -> float:
+        return math.hypot(self.dy, self.dx)
+
+    @property
+    def misplaced(self) -> bool:
+        """A clean best match more than SEAM_MISPLACED_PX from the placement."""
+        return self.peak_ratio >= SEAM_CLEAN_PEAK_RATIO and self.distance_px > SEAM_MISPLACED_PX
+
+
+@dataclasses.dataclass
 class SeamCheck:
     """Unmatched overlaps inside one matched group whose tiles share no matched neighbour.
 
-    Where tiles are placed right, two overlapping tiles nearly always both match some third tile,
-    even when their own overlap is too bland to score: every unmatched overlap in RC2 0400 and 0800
-    (700 of them) has such a neighbour. A row or column shifted against the rest breaks that along
-    a line: RC1_Crush 4's column misjoin left 8 overlaps without one.
+    In a staggered capture, where tiles are placed right, two overlapping tiles nearly always both
+    match some third tile, even when their own overlap is too bland to score: every unmatched overlap
+    in RC2 0400 and 0800 (700 of them) has such a neighbour. A row or column shifted against the rest
+    breaks that along a line. In a square grid with diagonal overlaps excluded no two neighbours share
+    a third, so every bland or low-NCC overlap qualifies; Dominic 2616562 had 29 such seams on a
+    correctly placed layout. A seam is therefore flagged only on evidence of misplacement: peaks
+    holds the best match of each overlap of a seam with MIN_FLAGGED_JOIN_PAIRS or more, and the
+    seam is flagged when that many of them are misplaced (SeamPeak.misplaced). RC1 0004's 2022
+    layout has one such seam, 164-165 / 164-171 / 165-172 / 171-172: 164-165 and 171-172 match
+    cleanly 199 and 183 px from their placement, the other two match nowhere.
     """
     tiles: list[int]
     pairs: list[tuple[int, int]]
     ncc_median: float
     flagged: bool
+    peaks: list[SeamPeak] = dataclasses.field(default_factory=list)
+
+    @property
+    def misplaced_peaks(self) -> list[SeamPeak]:
+        return [p for p in self.peaks if p.misplaced]
 
 
 GRAPH_COLUMNS = ('A', 'B', 'component_A', 'component_B', 'dy', 'dx', 'weight', 'ncc', 'source', 'residual_px')
@@ -205,7 +259,8 @@ class TranslateReport:
             self.joins.append(JoinCheck(groups=(group_a, group_b), group_sizes=sizes, pairs=len(join_scores),
                                         scored_pairs=len(join_finite), ncc_median=median, flagged=flagged))
 
-        self.seams = _find_seams(overlaps, scores, matched, tile_to_group)
+        self.seams = _find_seams(overlaps, scores, matched, tile_to_group,
+                                 lambda seam_overlaps: _seam_peaks(seam_overlaps, score_downsample))
 
         if self.secondary_blocks:
             self.review_reasons.append(
@@ -227,12 +282,14 @@ class TranslateReport:
         flagged_seams = sorted((s for s in self.seams if s.flagged), key=lambda s: -len(s.pairs))
         if flagged_seams:
             worst = flagged_seams[0]
-            examples = ', '.join(f"{a}-{b}" for a, b in worst.pairs[:6])
+            examples = ', '.join(f"{p.A}-{p.B} {p.distance_px:.0f} px" for p in worst.misplaced_peaks[:6])
             self.review_reasons.append(
                 f"{sum(len(s.pairs) for s in flagged_seams)} overlaps along "
                 f"{len(flagged_seams)} line(s) do not match although both of their tiles match the tiles "
-                f"around them, so a row or column of tiles is probably shifted against its neighbours "
-                f"(largest: {len(worst.pairs)} overlaps, median NCC {worst.ncc_median:.3f}, e.g. {examples}). "
+                f"around them, and {sum(len(s.misplaced_peaks) for s in flagged_seams)} of them match "
+                f"cleanly more than {SEAM_MISPLACED_PX:.0f} px from where their tiles are placed, so a row "
+                f"or column of tiles is probably shifted against its neighbours (largest: "
+                f"{len(worst.pairs)} overlaps, median NCC {worst.ncc_median:.3f}, best match off by {examples}). "
                 f"See seams in the report.")
 
         if len(self.groups) > 1:
@@ -343,13 +400,20 @@ def _matched_groups(tile_ids: list[int], overlaps: list[Any], matched: NDArray[n
     return _union_find_groups(tile_ids, ((int(o.A.ID), int(o.B.ID)) for o, m in zip(overlaps, matched) if m))
 
 
+SeamMeasure = Callable[[list[list[Any]]], list[list[SeamPeak]]]
+"""Best matches of each seam's overlaps, one list per seam in the order given (_seam_peaks)."""
+
+
 def _find_seams(overlaps: list[Any], scores: NDArray[np.floating], matched: NDArray[np.bool_],
-                tile_to_group: dict[int, int]) -> list[SeamCheck]:
+                tile_to_group: dict[int, int], measure: SeamMeasure) -> list[SeamCheck]:
     """Group the scored, unmatched overlaps inside a matched group whose tiles share no matched neighbour.
 
-    Overlaps that share a tile form one seam. A seam is flagged with MIN_FLAGGED_JOIN_PAIRS or more
-    overlaps, for the same reason as a join: one bland overlap is as likely to be low texture.
+    Overlaps that share a tile form one seam. Only a seam of MIN_FLAGGED_JOIN_PAIRS or more overlaps
+    can be flagged (one bland overlap is as likely to be low texture, as for a join); *measure* finds
+    the best match of each of its overlaps, and the seam is flagged when MIN_FLAGGED_JOIN_PAIRS of
+    them are misplaced (SeamPeak.misplaced).
     """
+    overlap_by_pair = {(min(int(o.A.ID), int(o.B.ID)), max(int(o.A.ID), int(o.B.ID))): o for o in overlaps}
     neighbours: dict[int, set[int]] = {}
     for overlap, m in zip(overlaps, matched):
         if m:
@@ -372,9 +436,61 @@ def _find_seams(overlaps: list[Any], scores: NDArray[np.floating], matched: NDAr
         members = set(tiles)
         pairs = sorted(p for p in seam_pairs if p[0] in members)
         seams.append(SeamCheck(tiles=tiles, pairs=pairs,
-                               ncc_median=float(np.median([seam_pairs[p] for p in pairs])),
-                               flagged=len(pairs) >= MIN_FLAGGED_JOIN_PAIRS))
+                               ncc_median=float(np.median([seam_pairs[p] for p in pairs])), flagged=False))
+
+    candidates = [s for s in seams if len(s.pairs) >= MIN_FLAGGED_JOIN_PAIRS]
+    if candidates:
+        for seam, peaks in zip(candidates, measure([[overlap_by_pair[p] for p in s.pairs] for s in candidates])):
+            seam.peaks = peaks
+            seam.flagged = len(seam.misplaced_peaks) >= MIN_FLAGGED_JOIN_PAIRS
     return seams
+
+
+def _seam_peaks(seams: list[list[Any]], downsample: int) -> list[list[SeamPeak]]:
+    """Best match of each seam overlap over its two whole tiles (SeamPeak), one task per seam.
+
+    Host-only. Reads only the tiles of the seams given, once per seam, block-averaged by *downsample*
+    as for scoring; a section whose layout is right usually has no seam to measure.
+    """
+    pool = nornir_pools.GetGlobalMultithreadingPool()
+    tasks = [pool.add_task(f"Seam peaks {i}", _measure_seam, seam_overlaps, downsample)
+             for i, seam_overlaps in enumerate(seams)]
+    return [task.wait_return() for task in tasks]
+
+
+def _measure_seam(seam_overlaps: list[Any], downsample: int) -> list[SeamPeak]:
+    """SeamPeak of each overlap of one seam; each tile image is read once."""
+    images: dict[str, NDArray[np.floating]] = {}
+
+    def image(tile: Any) -> NDArray[np.floating]:
+        if tile.ImagePath not in images:
+            images[tile.ImagePath] = _block_mean(np.asarray(nornir_imageregistration.LoadImage(
+                tile.ImagePath, dtype=np.float32, backend='numpy')), downsample)
+        return images[tile.ImagePath]
+
+    return [_seam_peak(o, image(o.A), image(o.B), downsample) for o in seam_overlaps]
+
+
+def _seam_peak(overlap: Any, image_a: NDArray[np.floating], image_b: NDArray[np.floating],
+               downsample: int) -> SeamPeak:
+    """Best masked-NCC match of B's whole image against A's, compared with where the layout places B.
+
+    Host-only. The tiles are translated only, so the layout's offset of B's image centre from A's is
+    the difference of their bounding-box centres; the peak is the same offset measured from the images.
+    """
+    a_id, b_id = int(overlap.A.ID), int(overlap.B.ID)
+    result = masked_correlation.masked_find_offset_at_maximum(image_a, None, image_b, None,
+                                                              min_overlap_fraction=SEAM_MIN_OVERLAP_FRACTION)
+    if not math.isfinite(result.ncc):
+        return SeamPeak(A=a_id, B=b_id, dy=0.0, dx=0.0, peak_ratio=1.0, ncc=None)
+    to_full_res = float(overlap.A.image_to_source_space_scale) * max(downsample, 1)
+    peak = np.asarray(result.record.peak, dtype=np.float64) * to_full_res
+    placed = np.asarray(overlap.B.FixedBoundingBox.Center, dtype=np.float64) - \
+        np.asarray(overlap.A.FixedBoundingBox.Center, dtype=np.float64)
+    dy, dx = (float(v) for v in peak - placed)
+    ratio = result.record.peak_ratio
+    return SeamPeak(A=a_id, B=b_id, dy=dy, dx=dx, peak_ratio=1.0 if ratio is None else float(ratio),
+                    ncc=float(result.ncc))
 
 
 def _benjamini_hochberg(p_values: NDArray[np.floating], fdr: float) -> NDArray[np.bool_]:

@@ -295,35 +295,222 @@ class _Overlap:
         self.B = mock.Mock(ID=b)
 
 
+def _peaks_from(table: dict[tuple[int, int], tuple[float, float, float]]):
+    """A seam measure that answers from a table of pair -> (dy, dx, peak ratio); unlisted pairs match nowhere."""
+    calls: list[list[tuple[int, int]]] = []
+
+    def measure(seams):
+        calls.append([(int(o.A.ID), int(o.B.ID)) for seam in seams for o in seam])
+        out = []
+        for seam in seams:
+            peaks = []
+            for o in seam:
+                dy, dx, ratio = table.get((int(o.A.ID), int(o.B.ID)), (900.0, -2500.0, 1.05))
+                peaks.append(translate_report.SeamPeak(A=int(o.A.ID), B=int(o.B.ID), dy=dy, dx=dx,
+                                                       peak_ratio=ratio, ncc=0.5))
+            out.append(peaks)
+        return out
+
+    measure.calls = calls  # type: ignore[attr-defined]
+    return measure
+
+
+def _never_measured(seams):
+    raise AssertionError(f"no seam should be measured: {[[(o.A.ID, o.B.ID) for o in s] for s in seams]}")
+
+
 class TestSeams(unittest.TestCase):
-    """Unmatched overlaps whose tiles match their surroundings but share no matched neighbour."""
+    """Unmatched overlaps whose tiles match their surroundings but share no matched neighbour.
+
+    A seam is flagged only when the best match of at least two of its overlaps lies cleanly more than
+    SEAM_MISPLACED_PX from where the tiles are placed: a low NCC alone is not evidence of misplacement.
+    """
 
     # Two staggered columns, 0-2 and 3-5: each tile overlaps its column neighbours and the two
     # tiles beside it, so every overlapping pair shares a third tile, as in a real capture.
     PAIRS: ClassVar[list[tuple[int, int]]] = [(0, 1), (1, 2), (3, 4), (4, 5), (0, 3), (1, 3), (1, 4), (2, 4), (2, 5)]
+    SHIFTED_COLUMN: ClassVar[list[tuple[int, int]]] = [(0, 3), (1, 3), (1, 4), (2, 4), (2, 5)]
 
-    def seams(self, unmatched: set[tuple[int, int]]):
-        overlaps = [_Overlap(a, b) for a, b in self.PAIRS]
-        matched = np.array([p not in unmatched for p in self.PAIRS])
+    def seams(self, unmatched, measure, pairs=None, tiles=6):
+        pairs = self.PAIRS if pairs is None else pairs
+        overlaps = [_Overlap(a, b) for a, b in pairs]
+        matched = np.array([p not in unmatched for p in pairs])
         scores = np.where(matched, 0.8, 0.05)
-        return translate_report._find_seams(overlaps, scores, matched, {t: 0 for t in range(6)})
+        return translate_report._find_seams(overlaps, scores, matched, {t: 0 for t in range(tiles)}, measure)
 
     def test_a_bland_overlap_between_tiles_that_share_a_neighbour_is_not_a_seam(self):
-        self.assertEqual([], self.seams({(1, 3)}))
+        self.assertEqual([], self.seams({(1, 3)}, _never_measured))
 
     def test_a_shifted_column_is_a_seam(self):
-        # Column 3-5 slid down a row: every cross-column overlap stops matching.
-        seams = self.seams({(0, 3), (1, 3), (1, 4), (2, 4), (2, 5)})
+        # Column 3-5 slid down a row: every cross-column overlap stops matching, and each one's
+        # texture continues a row (~3,400 px) away.
+        measure = _peaks_from({p: (3400.0, 0.0, 3.0) for p in self.SHIFTED_COLUMN})
+        seams = self.seams(set(self.SHIFTED_COLUMN), measure)
         self.assertEqual(1, len(seams))
         self.assertTrue(seams[0].flagged)
-        self.assertEqual([(0, 3), (1, 3), (1, 4), (2, 4), (2, 5)], seams[0].pairs)
+        self.assertEqual(self.SHIFTED_COLUMN, seams[0].pairs)
+        self.assertEqual(self.SHIFTED_COLUMN, [(p.A, p.B) for p in seams[0].misplaced_peaks])
+
+    def test_a_line_of_overlaps_that_match_nowhere_is_not_flagged(self):
+        # Bland tissue, or two halves of a capture taken far apart: the NCC is low, but no overlap
+        # has a clean match anywhere else (Dominic 2616562, 2026-12-10).
+        seams = self.seams(set(self.SHIFTED_COLUMN), _peaks_from({}))
+        self.assertEqual(1, len(seams))
+        self.assertFalse(seams[0].flagged)
+        self.assertEqual(5, len(seams[0].peaks))
+        self.assertEqual([], seams[0].misplaced_peaks)
+
+    def test_clean_matches_near_the_placement_are_not_evidence(self):
+        # Dominic 2616562: the seam overlaps that had a peak sat 50-70 px from it.
+        seams = self.seams(set(self.SHIFTED_COLUMN), _peaks_from({p: (40.0, -50.0, 2.5) for p in self.SHIFTED_COLUMN}))
+        self.assertFalse(seams[0].flagged)
+
+    def test_one_misplaced_overlap_is_not_enough(self):
+        seams = self.seams(set(self.SHIFTED_COLUMN), _peaks_from({(1, 4): (3400.0, 0.0, 3.0)}))
+        self.assertFalse(seams[0].flagged)
+        self.assertEqual([(1, 4)], [(p.A, p.B) for p in seams[0].misplaced_peaks])
+
+    def test_rc1_0004_2022_layout_is_flagged(self):
+        # RC1 0004 as laid out in 2022 (tiles 164/165 over 171/172; 4-connected, diagonals excluded):
+        # the four overlaps inside the square do not match. Measured on the real tiles (ds4, block-
+        # averaged 4x): 164-165 and 171-172 match cleanly 199 and 183 px from their placement, in
+        # opposite directions; 164-171 and 165-172 match nowhere. The rescued layout is within 61 px.
+        pairs = [(157, 164), (164, 165), (165, 166), (171, 172), (170, 171), (172, 173),
+                 (164, 171), (165, 172), (157, 158), (170, 177)]
+        unmatched = {(164, 165), (171, 172), (164, 171), (165, 172)}
+        measured = {(164, 165): (21.0, 198.0, 3.16), (171, 172): (-17.0, -182.0, 2.98),
+                    (164, 171): (1929.0, -3141.0, 1.09), (165, 172): (346.0, 237.0, 1.06)}
+        seams = [s for s in self.seams(unmatched, _peaks_from(measured), pairs, tiles=178) if s.flagged]
+        self.assertEqual(1, len(seams))
+        self.assertEqual(sorted(unmatched), seams[0].pairs)
+        self.assertEqual([(164, 165), (171, 172)], sorted((p.A, p.B) for p in seams[0].misplaced_peaks))
+
+        rescued = {(164, 165): (30.0, 43.0, 3.16), (171, 172): (-46.0, -40.0, 2.98)}
+        self.assertFalse(any(s.flagged for s in self.seams(unmatched, _peaks_from(rescued), pairs, tiles=178)))
+
+    def test_only_seams_that_could_be_flagged_are_measured(self):
+        measure = _peaks_from({})
+        # A square 2 x 3 grid, rows 0-2 and 3-5: (0, 3) and (2, 5) share no tile, so they are two
+        # one-overlap seams, and neither is measured.
+        pairs = [(0, 1), (1, 2), (3, 4), (4, 5), (0, 3), (1, 4), (2, 5)]
+        seams = self.seams({(0, 3), (2, 5)}, measure, pairs)
+        self.assertEqual(2, len(seams))
+        self.assertEqual([], measure.calls)  # type: ignore[attr-defined]
 
     def test_overlaps_between_different_matched_groups_are_left_to_the_join_check(self):
         overlaps = [_Overlap(a, b) for a, b in self.PAIRS]
         cross = {(0, 3), (1, 3), (1, 4), (2, 4), (2, 5)}
         matched = np.array([p not in cross for p in self.PAIRS])
         groups = {0: 0, 1: 0, 2: 0, 3: 1, 4: 1, 5: 1}
-        self.assertEqual([], translate_report._find_seams(overlaps, np.where(matched, 0.8, 0.05), matched, groups))
+        self.assertEqual([], translate_report._find_seams(overlaps, np.where(matched, 0.8, 0.05), matched, groups,
+                                                          _never_measured))
+
+
+_BIG_TILE = 256  # image px
+_BIG_STEP = 192
+_BIG_SCALE = 2.0  # full-res px per image px
+
+
+class TestSeamImages(unittest.TestCase):
+    """The seam rule on real images: a square grid (diagonals excluded) as SerialEM captures it."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='test_seam_images_')
+        self.addCleanup(shutil.rmtree, self.tmpdir, ignore_errors=True)
+
+    def tileset(self, images: dict[int, np.ndarray], positions: dict[int, np.ndarray]):
+        """Tiles from *images* (values 0-1) at *positions* (image px, top-left)."""
+        shape = np.array((_BIG_TILE, _BIG_TILE)) * _BIG_SCALE
+        transforms, paths = [], []
+        for tile_id in sorted(images):
+            path = os.path.join(self.tmpdir, f'{tile_id:03d}.png')
+            Image.fromarray((np.clip(images[tile_id], 0, 1) * 255).astype(np.uint8)).save(path)
+            paths.append(path)
+            transforms.append(tfactory.CreateRigidTransform(
+                target_image_shape=shape, source_image_shape=shape, rangle=0,
+                warped_offset=np.asarray(positions[tile_id], dtype=np.float64) * _BIG_SCALE))
+        return nornir_imageregistration.mosaic_tileset.Create(transforms=transforms, imagepaths=paths,
+                                                              image_to_source_space_scale=_BIG_SCALE)
+
+    @staticmethod
+    def texture(size: int, seed: int) -> np.ndarray:
+        t = scipy.ndimage.gaussian_filter(np.random.default_rng(seed).random((size, size)), 3.0)
+        return (t - t.mean()) / t.std()
+
+    def two_half_grid(self):
+        """A 4 x 4 grid captured in two halves, with bland tissue around the centre where they meet.
+
+        Each tile is the tissue under it plus its own exposure's noise; the right half has a
+        different gain and offset (the halves were taken ~80 min apart). The bland tissue covers the
+        overlaps between the halves in the middle two rows (5-6, 9-10) and the ones between those
+        rows in the middle two columns (5-9, 6-10). Those hold almost nothing but noise, so they do
+        not match, though every tile is placed right and matches its other neighbours: one seam of
+        four overlaps, as on RC1 0004, but bland (Dominic 2616562).
+        """
+        grid = 4
+        size = _BIG_STEP * (grid - 1) + _BIG_TILE
+        tissue = self.texture(size, 11)
+        yy, xx = np.mgrid[0:size, 0:size]
+        dy, dx = np.abs(yy - size / 2.0), np.abs(xx - size / 2.0)
+        bland = ((dx < 156) & (dy < 266)) | ((dx < 236) & (dy < 46))
+        tissue = np.where(bland, 0.01, 1.0) * tissue
+        rng = np.random.default_rng(12)
+        images, positions = {}, {}
+        for tile_id in range(grid * grid):
+            row, col = divmod(tile_id, grid)
+            y, x = row * _BIG_STEP, col * _BIG_STEP
+            exposure = tissue[y:y + _BIG_TILE, x:x + _BIG_TILE] + \
+                0.5 * scipy.ndimage.gaussian_filter(rng.standard_normal((_BIG_TILE, _BIG_TILE)), 1.5)
+            gain, offset = (0.1, 0.5) if col < grid // 2 else (0.08, 0.45)
+            images[tile_id] = offset + gain * exposure
+            positions[tile_id] = np.array([y, x], dtype=np.float64)
+        return images, positions
+
+    def test_a_bland_centre_between_two_capture_halves_does_not_flag(self):
+        images, positions = self.two_half_grid()
+        report = TranslateReport(groups=[list(range(16))])
+        report.check_joins(self.tileset(images, positions), min_overlap=0.05)
+        self.assertEqual([list(range(16))], report.matched_groups)
+        candidates = [s for s in report.seams if len(s.pairs) >= translate_report.MIN_FLAGGED_JOIN_PAIRS]
+        # The rule this replaced flagged every one of these on NCC alone.
+        self.assertTrue(candidates, report.seams)
+        for seam in candidates:
+            self.assertEqual(len(seam.pairs), len(seam.peaks))
+            self.assertEqual([], seam.misplaced_peaks, seam.peaks)
+        self.assertFalse(report.needs_review, report.review_reasons)
+        path = os.path.join(self.tmpdir, 'report.json')
+        report.save(path)
+        with open(path, encoding='utf-8') as f:
+            saved = f.read()
+        self.assertIn('"peak_ratio"', saved)
+        self.assertNotIn('NaN', saved)
+
+    def pair(self, misplacement: float, related: bool = True):
+        """Two side-by-side tiles; B is placed *misplacement* image px further right than its texture."""
+        texture = self.texture(_BIG_TILE + _BIG_STEP, 21)[:_BIG_TILE]
+        a = texture[:, :_BIG_TILE]
+        b = texture[:, _BIG_STEP:] if related else self.texture(_BIG_TILE + _BIG_STEP, 22)[:_BIG_TILE, :_BIG_TILE]
+        tileset = self.tileset({0: 0.5 + 0.1 * a, 1: 0.5 + 0.1 * b},
+                               {0: np.zeros(2), 1: np.array([0.0, _BIG_STEP + misplacement])})
+        overlap = mock.Mock(A=tileset[0], B=tileset[1])
+        return translate_report._measure_seam([overlap], translate_report.SCORE_DOWNSAMPLE)[0]
+
+    def test_a_misplaced_pair_matches_cleanly_where_its_texture_continues(self):
+        peak = self.pair(80.0)  # 160 full-res px
+        self.assertTrue(peak.misplaced, peak)
+        self.assertAlmostEqual(-80.0 * _BIG_SCALE, peak.dx, delta=translate_report.SCORE_DOWNSAMPLE * _BIG_SCALE)
+        self.assertAlmostEqual(0.0, peak.dy, delta=translate_report.SCORE_DOWNSAMPLE * _BIG_SCALE)
+
+    def test_a_pair_placed_right_matches_at_its_placement(self):
+        peak = self.pair(0.0)
+        self.assertGreaterEqual(peak.peak_ratio, translate_report.SEAM_CLEAN_PEAK_RATIO)
+        self.assertLess(peak.distance_px, translate_report.SCORE_DOWNSAMPLE * _BIG_SCALE)
+        self.assertFalse(peak.misplaced)
+
+    def test_unrelated_tiles_match_nowhere(self):
+        peak = self.pair(0.0, related=False)
+        self.assertLess(peak.peak_ratio, translate_report.SEAM_CLEAN_PEAK_RATIO)
+        self.assertFalse(peak.misplaced)
 
 
 class TestOverlapSignificance(unittest.TestCase):
