@@ -75,13 +75,17 @@ def _rc3_profile(top: float, bottom: float) -> tuple[float, ...]:
 
 
 # RC3-v2's degree-2 measurements (q001335, level-4 tiles, q = 373 counts): top / bottom vs centre, range in quanta.
-RC3_SECTIONS = {1103: (0.973, 1.024, 3.8), 1112: (0.960, 1.035, 5.6), 1148: (1.003, 0.994, 1.0)}
+RC3_SECTIONS = {1103: (0.973, 1.024, 3.8, True), 1112: (0.960, 1.035, 5.6, True),
+                1148: (1.003, 0.994, 1.0, True)}
 
 
 @pytest.mark.parametrize('section', sorted(RC3_SECTIONS))
 def test_rc3_measurements_are_reproduced(section: int):
-    """Sections built from RC3's numbers: their ratios within 0.002, their range within 0.1 q, the 2 q flag."""
-    top, bottom, range_q = RC3_SECTIONS[section]
+    """
+    Sections built from RC3's numbers: their ratios within 0.002, their range within 0.1 q, and the flag rule (James,
+    2026-12-10). 1148's 1.0 q lies 0.62 q below its mean at the bottom: a corrected uniform tile takes two codes.
+    """
+    top, bottom, range_q, expected = RC3_SECTIONS[section]
     terms = _rc3_profile(top, bottom)
     surface = tile_shading.evaluate(terms, tile_shading.EVAL_SIZE, tile_shading.EVAL_SIZE)
     level = range_q * Q / float(surface.max() - surface.min()) * float(surface.mean())
@@ -90,7 +94,7 @@ def test_rc3_measurements_are_reproduced(section: int):
     assert field.ratios['top'] == pytest.approx(top, abs=0.002)
     assert field.ratios['bottom'] == pytest.approx(bottom, abs=0.002)
     assert field.range_quanta(Q) == pytest.approx(range_q, abs=0.1)
-    assert field.flagged(Q) == (range_q > tile_shading.FLAG_RANGE_QUANTA)
+    assert field.flagged(Q) == expected
 
 
 def test_the_reduction_resolution_matches_per_pixel_clipping():
@@ -218,3 +222,69 @@ def test_the_level_rule_step_is_a_quarter_of_the_quantum_at_level_4():
     quantum = noise_crush.shading_quantum(params)
     assert quantum is not None and quantum == step
     assert 22.17 * rule_step / quantum == pytest.approx(5.54, abs=0.01)
+
+
+# The flag rule (James, 2026-12-10): correct whenever the correction of a uniform tile at the section's mean code takes
+# more than one code value over the tile.
+
+def test_field_extremes_are_those_of_the_closed_tile():
+    rng = np.random.default_rng(5)
+    t = np.linspace(-1.0, 1.0, 301)
+    y, x = np.meshgrid(t, t, indexing='ij')
+    for _ in range(40):
+        c = np.r_[1.0, rng.normal(0.0, 0.05, 5)]
+        surface = np.sum([ci * x ** i * y ** j for ci, (i, j) in zip(c, tile_shading.TERMS)], axis=0)
+        low, high = tile_shading.field_extremes(c)
+        assert low <= surface.min() + 1e-12 and high >= surface.max() - 1e-12
+        assert surface.min() - low < 1e-4 and high - surface.max() < 1e-4
+
+
+def test_one_corrected_code_is_not_flagged_two_are():
+    """A vertical ramp at mean code 100.3: 0.4% each way stays at code 100; 0.6% each way reaches code 101."""
+    one = (1.0, 0.0, 0.004, 0.0, 0.0, 0.0)
+    two = (1.0, 0.0, 0.006, 0.0, 0.0, 0.0)
+    assert tile_shading.corrected_codes(one, 100.3) == (100, 100)
+    assert not tile_shading.flagged(one, 100.3)
+    assert tile_shading.corrected_codes(two, 100.3) == (99, 101)
+    assert tile_shading.flagged(two, 100.3)
+    assert not tile_shading.flagged(FLAT, 100.3)
+    # The uniform tile holds the code the crush writes (floor), whatever the fraction of the mean.
+    assert tile_shading.corrected_codes(one, 100.99) == (100, 100)
+
+
+def test_flag_matches_the_corrected_tile_pixel_by_pixel():
+    """The extremes decide it: the same answer as correcting a uniform tile's pixels and counting the codes."""
+    rng = np.random.default_rng(9)
+    size = 512
+    flags = 0
+    for k in range(60):
+        c = np.r_[1.0, rng.normal(0.0, 0.0015, 5)]
+        mean_code = float(rng.uniform(20.0, 200.0))
+        offset = (0.0, -300.0)[k % 2]
+        quantum = 100.0
+        half = tile_shading.code_half(quantum, offset)
+        code = np.floor(mean_code)
+        # Counts of the uniform tile's code (noise_crush.uncrush), divided by the field, re-crushed (floor).
+        counts = code * quantum + quantum / 2.0 + offset
+        corrected = np.floor((counts / tile_shading.evaluate(c, size, size) - offset) / quantum)
+        low, high = tile_shading.corrected_codes(c, mean_code, half)
+        assert low <= int(corrected.min()) and int(corrected.max()) <= high
+        assert (np.unique(corrected).size > 1) == (low != high)
+        flags += low != high
+    assert 10 < flags < 50  # both outcomes are exercised
+
+
+def test_shade_field_judges_its_recorded_values():
+    field = _field(RAMP, debris=False)
+    assert field is not None
+    mean_code = field.mean_code(Q)
+    assert mean_code == pytest.approx(field.level / Q, abs=1e-3)
+    assert field.flagged(Q) == tile_shading.flagged(tile_shading.parse_coefficients(field.coefficients_text()),
+                                                    mean_code)
+    assert 'flagged yes' in field.describe(Q)
+    assert 'not flagged' in field.describe(None)
+
+
+def test_a_field_that_is_not_positive_is_refused():
+    with pytest.raises(ValueError):
+        tile_shading.corrected_codes((0.1, 0.0, 0.5, 0.0, 0.0, 0.0), 100.0)

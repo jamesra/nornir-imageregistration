@@ -14,10 +14,13 @@ review question q001335 ("clipped-deg2", 2026-12-09):
 3. A **degree-2 2D polynomial** (all x^i y^j, i + j <= 2, x and y in [-1, 1] over the tile) is fitted by least squares
    to the clipped mean block-averaged on a ``FIT_GRID`` x ``FIT_GRID`` grid. The shade field is that surface divided
    by its mean: :attr:`ShadeField.coefficients`, in :data:`TERMS` order.
-4. The check is the surface's range (max - min) in crush quanta (the section's level-1 step,
-   ``noise_crush.shading_quantum``); a section above :data:`FLAG_RANGE_QUANTA` is flagged (RC3-v2: clean sections
-   0.6-1.0 q, camera-artifact sections 3.8-5.6 q, q001335). Below :data:`MIN_TILES` tiles the mean is tissue, not
-   shading, and nothing is measured.
+4. The check (James, 2026-12-10: "for quantized data we should shade correct whenever there is more than one value in
+   the shade correction image"): a section is flagged when its correction, applied to a uniform tile at the section's
+   mean code and rounded to whole codes, takes more than one value over the tile (:func:`flagged`). Codes are the
+   section's level-1 quanta (``noise_crush.shading_quantum``). In effect the surface departs from its mean by at least
+   half a quantum somewhere: every range of 1 q or more is flagged, none below 0.5 q. The range (max - min) in quanta
+   is still recorded and logged as a diagnostic (RC3-v2: clean sections 0.6-1.0 q, camera-artifact sections 1.3-5.5
+   q). Below :data:`MIN_TILES` tiles the mean is tissue, not shading, and nothing is measured.
 
 Why reductions and not the tiles: the field is a smooth degree-2 surface fitted on a 64 x 64 grid, so per-pixel
 clipping at the tile's own resolution buys nothing (validated against RC3's per-pixel method at downsample 4 on a
@@ -33,6 +36,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import hashlib
+import math
 import threading
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -56,9 +60,6 @@ FIT_GRID = 64
 TERMS: tuple[tuple[int, int], ...] = ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2))
 #: Fewer tiles than this: the per-pixel mean is tissue, not shading (plan, "Check and flag").
 MIN_TILES = 50
-#: A surface whose range exceeds this many crush quanta is flagged (q001335: "about 2 q"). The quantum is the section's
-#: level-1 step (``noise_crush.shading_quantum``), the unit RC3's round-3 measurements were made in.
-FLAG_RANGE_QUANTA = 2.0
 #: Pixels per axis of the grid the surface is evaluated on for its range and box ratios (RC3 used 1024: level 4).
 EVAL_SIZE = 1024
 #: Side of the boxes, as a fraction of the tile, whose surface means are compared with the centre box (RC3: 5%).
@@ -141,9 +142,22 @@ class ShadeField:
         """The surface's range in crush quanta of ``quantum`` counts (``noise_crush.shading_quantum``)."""
         return self.range_counts / float(quantum)
 
-    def flagged(self, quantum: float) -> bool:
-        """Whether the range exceeds :data:`FLAG_RANGE_QUANTA` quanta of ``quantum`` counts."""
-        return self.range_quanta(quantum) > FLAG_RANGE_QUANTA
+    def mean_code(self, quantum: float, offset: float = 0.0) -> float:
+        """
+        The section's mean as a code position, ``(level - offset) / quantum``: the crush stores counts ``c`` as code
+        ``floor((c - offset) / quantum)``. As recorded (``TileShadingMeanCode``), rounded by :func:`format_mean_code`.
+        """
+        return float(format_mean_code((self.level - float(offset)) / float(quantum)))
+
+    def corrected_codes(self, quantum: float, offset: float = 0.0) -> tuple[int, int]:
+        """:func:`corrected_codes` of this field as recorded (coefficients and mean code rounded as on the filter)."""
+        return corrected_codes(parse_coefficients(self.coefficients_text()), self.mean_code(quantum, offset),
+                               code_half(quantum, offset))
+
+    def flagged(self, quantum: float, offset: float = 0.0) -> bool:
+        """Whether the correction changes a uniform tile at the mean code by a whole code somewhere (:func:`flagged`)."""
+        low, high = self.corrected_codes(quantum, offset)
+        return low != high
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form (the import gains cache keeps it, so a restart reads no tile)."""
@@ -166,11 +180,19 @@ class ShadeField:
         """The normalized coefficients as recorded on a filter (comma-separated, :data:`TERMS` order)."""
         return format_coefficients(self.coefficients)
 
-    def describe(self, quantum: float | None) -> str:
-        """One log line: tiles, range (in quanta when ``quantum`` is known), the box ratios and the clip."""
+    def describe(self, quantum: float | None, offset: float = 0.0) -> str:
+        """
+        One log line: tiles, range (in quanta when ``quantum`` is known), the codes a uniform tile at the mean code
+        takes once corrected and the flag, the box ratios and the clip.
+        """
         if quantum:
             size = f"range {self.range_quanta(quantum):.2f} q (q = {quantum:.1f} counts), " \
-                   f"flagged {'yes' if self.flagged(quantum) else 'no'}"
+                   f"mean code {self.mean_code(quantum, offset):.2f} "
+            try:
+                low, high = self.corrected_codes(quantum, offset)
+                size += f"corrected to codes {low}-{high}, flagged {'yes' if low != high else 'no'}"
+            except ValueError as error:
+                size += f"not corrected ({error})"
         else:
             size = f"range {100.0 * self.range_counts / self.level:.2f}% of the mean (no crush quantum: not flagged)"
         ratios = ', '.join(f"{name} {value:.3f}" for name, value in self.ratios.items())
@@ -186,6 +208,81 @@ def format_coefficients(coefficients: Iterable[float]) -> str:
 def parse_coefficients(text: str) -> tuple[float, ...]:
     """Inverse of :func:`format_coefficients`."""
     return tuple(float(v) for v in text.split(','))
+
+
+def format_mean_code(value: float) -> str:
+    """A mean code as recorded (``TileShadingMeanCode``): 1e-3 of a code, far below the half code the rule tests."""
+    return f"{float(value):.3f}"
+
+
+def code_half(quantum: float, offset: float = 0.0) -> float:
+    """
+    ``h`` of the crush's bin centres in codes: code ``c`` reads back as counts ``(c + h) * quantum``, with
+    ``h = 0.5 + offset / quantum`` (``noise_crush.uncrush``; the ``k * max_code`` of ``apply_unit_shading``).
+    """
+    return 0.5 + float(offset) / float(quantum)
+
+
+def field_extremes(coefficients: Iterable[float]) -> tuple[float, float]:
+    """
+    Exact minimum and maximum of a degree-2 surface (:data:`TERMS` order) over the closed tile square [-1, 1]^2.
+
+    Candidates: the four corners, the stationary point of each edge (a quadratic in one variable) and the interior
+    stationary point; the extremes of a quadratic over a square are among them. The pixel centres a reader evaluates
+    lie inside the square, half a pixel in from its edges, so these bound every tile size and level (the difference
+    is a half-pixel step of a field that changes a few percent across the tile).
+    """
+    c0, c1, c2, c3, c4, c5 = (float(c) for c in coefficients)
+
+    def value(x: float, y: float) -> float:
+        return c0 + c1 * x + c2 * y + c3 * x * x + c4 * x * y + c5 * y * y
+
+    points = [(x, y) for x in (-1.0, 1.0) for y in (-1.0, 1.0)]
+    for s in (-1.0, 1.0):
+        if c5 != 0.0:  # edge x = s: c5 y^2 + (c2 + c4 s) y + ...
+            y = -(c2 + c4 * s) / (2.0 * c5)
+            if -1.0 <= y <= 1.0:
+                points.append((s, y))
+        if c3 != 0.0:  # edge y = s: c3 x^2 + (c1 + c4 s) x + ...
+            x = -(c1 + c4 * s) / (2.0 * c3)
+            if -1.0 <= x <= 1.0:
+                points.append((x, s))
+    det = 4.0 * c3 * c5 - c4 * c4
+    if det != 0.0:  # gradient zero: 2 c3 x + c4 y = -c1, c4 x + 2 c5 y = -c2
+        x = (-c1 * 2.0 * c5 + c2 * c4) / det
+        y = (-c2 * 2.0 * c3 + c1 * c4) / det
+        if -1.0 <= x <= 1.0 and -1.0 <= y <= 1.0:
+            points.append((x, y))
+    values = [value(x, y) for x, y in points]
+    return min(values), max(values)
+
+
+def corrected_codes(coefficients: Iterable[float], mean_code: float, half: float = 0.5) -> tuple[int, int]:
+    """
+    Lowest and highest code a uniform tile at the section's mean code takes once divided by the shade field.
+
+    The uniform tile holds code ``floor(mean_code)`` (the crush floors), which reads back as ``(code + half)`` quanta
+    (:func:`code_half`). Divided by the field ``f`` and rounded to a code as assembly writes it
+    (``noise_crush.apply_unit_shading`` then ``codes_from_unit_image``): ``rint((code + half) / f - half)``. The result
+    is monotonic in ``f``, so the field's exact extremes over the tile (:func:`field_extremes`) give the lowest and
+    highest. ValueError when the field is not positive over the tile (not a shade field; readers refuse it too).
+    """
+    low_f, high_f = field_extremes(coefficients)
+    if not (np.isfinite(low_f) and np.isfinite(high_f)) or low_f <= 0.0:
+        raise ValueError(f"Shade field {format_coefficients(coefficients)} is not positive over the tile")
+    base = math.floor(float(mean_code)) + float(half)
+    ends = [int(np.rint(base / f - float(half))) for f in (low_f, high_f)]
+    return min(ends), max(ends)
+
+
+def flagged(coefficients: Iterable[float], mean_code: float, half: float = 0.5) -> bool:
+    """
+    The flag rule (James, 2026-12-10): correct a section when its correction of a uniform tile at its mean code takes
+    more than one code value over the tile (:func:`corrected_codes`). ``mean_code`` and ``half`` in the section's
+    level-1 quanta (``TileShadingMeanCode``; :func:`code_half` of the filter's step and offset).
+    """
+    low, high = corrected_codes(coefficients, mean_code, half)
+    return low != high
 
 
 def coefficients_checksum(text: str, tiles: int) -> str:
@@ -231,7 +328,8 @@ def inverse_field(coefficients: tuple[float, ...], height: int, width: int) -> N
 def applied_coefficients(attributes: Mapping[str, str]) -> tuple[float, ...] | None:
     """
     The coefficients a reader divides a filter's tiles by: the recorded ``TileShading`` when ``TileShadingFlagged`` is
-    True (range above :data:`FLAG_RANGE_QUANTA`, judged when it was recorded), otherwise None (nothing applied).
+    True (:func:`flagged`, judged by TileGains when it records or re-judges the field), otherwise None (nothing
+    applied).
     """
     if attributes.get('TileShadingFlagged') != 'True':
         return None

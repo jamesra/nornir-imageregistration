@@ -202,14 +202,15 @@ def section_step(k: float, sigma: float) -> int:
 
 def shading_quantum(params: CrushParams | None) -> float | None:
     """
-    The crush quantum (counts) a shade field's range is judged in (``tile_shading.FLAG_RANGE_QUANTA``): the section's
-    level-1 step, :func:`section_step` of the section's ``k`` and ``sigma``. None for an uncrushed image (no params).
+    The crush quantum (counts) a shade field is judged in (``tile_shading.flagged``: the codes of a corrected uniform
+    tile; the range in quanta is a diagnostic): the section's level-1 step, :func:`section_step` of the section's ``k``
+    and ``sigma``. None for an uncrushed image (no params).
 
     ``params`` may be the filter's (level 1) or any level's ``nornir_crush`` chunk: every level keeps the section's
     ``k`` and ``sigma``, so all give the same quantum. Not a coarse level's own step: under ``LEVEL_RULE`` 1 the
-    level-4 step is about ``k * sigma / 4``. James set the 2 q threshold (q001335) from RC3-v2's round-3 measurements
-    on level-4 tiles built before that rule, which held level-1 codes, so their chunk step was the level-1 step (1112:
-    395 counts, range 5.54 q). The level rule's level-4 step (1112: 98.8 counts) gives 4x the range (22.2 q).
+    level-4 step is about ``k * sigma / 4``. RC3-v2's round-3 measurements (q001335) were made on level-4 tiles built
+    before that rule, which held level-1 codes, so their chunk step was the level-1 step (1112: 395 counts, range
+    5.54 q). The level rule's level-4 step (1112: 98.8 counts) gives 4x the range (22.2 q).
     """
     if params is None:
         return None
