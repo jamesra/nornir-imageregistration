@@ -28,6 +28,7 @@ import errno
 import shutil
 import nornir_pools
 import nornir_shared.files
+from nornir_imageregistration import io_retry
 import nornir_imageregistration.temporaryfiles as temporaryfiles
 from nornir_imageregistration.exceptions import MissingTilesetInputError, as_missing_tileset_error
 from nornir_imageregistration.noise_crush import PNG_COMPRESS_LEVEL, PNG_TEXT_KEY, CrushParams, counts_for_resampling, \
@@ -72,17 +73,27 @@ def parse_grid_tile_xy(filename: str, file_prefix: str, file_postfix: str) -> tu
 
 def list_directory_names(directory: str) -> list[str]:
     """File names in a directory from one listing (one round trip, not a stat per tile); empty if it does not exist."""
-    try:
+    def _list() -> list[str]:
         with os.scandir(directory) as entries:
             return [entry.name for entry in entries]
+
+    try:
+        return _scan_with_retry(_list, directory)
     except FileNotFoundError:
         return []
 
 
+def _scan_with_retry[T](scan: Callable[[], T], directory: str) -> T:
+    """Run a directory listing, retrying the transient errors a busy CIFS share gives (EAGAIN on storage2, RC3-v2
+    0100 AssembleTiles, 2026-12-10), with the same bounded backoff as tile writes."""
+    return io_retry.call_with_io_retry(scan, io_retry.WRITE_ATTEMPTS, io_retry.WRITE_BASE_DELAY,
+                                       f'listing {directory}')
+
+
 def list_grid_tile_coords(directory: str, file_prefix: str, file_postfix: str) -> set[tuple[int, int]]:
     """Return the set of (X, Y) coordinates for tile files in a directory."""
-    coords: set[tuple[int, int]] = set()
-    try:
+    def _scan() -> set[tuple[int, int]]:
+        coords: set[tuple[int, int]] = set()
         with os.scandir(directory) as entries:
             for entry in entries:
                 if not entry.is_file():
@@ -90,9 +101,12 @@ def list_grid_tile_coords(directory: str, file_prefix: str, file_postfix: str) -
                 parsed = parse_grid_tile_xy(entry.name, file_prefix, file_postfix)
                 if parsed is not None:
                     coords.add(parsed)
+        return coords
+
+    try:
+        return _scan_with_retry(_scan, directory)
     except FileNotFoundError:
-        pass
-    return coords
+        return set()
 
 
 def expected_parent_coords_from_source(
