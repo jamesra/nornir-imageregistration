@@ -217,8 +217,12 @@ class _SideSpectra(NamedTuple):
 
 
 def _ncc_from_spectra(fixed: _SideSpectra, moving: _SideSpectra, size: tuple[int, int],
-                      min_overlap_fraction: float, xp) -> tuple[NDArray, NDArray]:
-    """The masked NCC surface and overlap count from both sides' spectra; see :func:`masked_ncc_surface`."""
+                      min_overlap_fraction: float, xp,
+                      centre_k: tuple[int, int] = (0, 0)) -> tuple[NDArray, NDArray]:
+    """The masked NCC surface and overlap count from both sides' spectra; see :func:`masked_ncc_surface`.
+
+    *centre_k* is the shift k at the surface's centre index (see :func:`_centre_crop`).
+    """
     def corr(a_hat, b_hat):
         # sum_x a(x) b(x + k): the conjugate sits on the fixed side, as in fft_phase_correlation.
         return _irfft2(xp.conj(a_hat) * b_hat, size, xp)
@@ -249,20 +253,26 @@ def _ncc_from_spectra(fixed: _SideSpectra, moving: _SideSpectra, size: tuple[int
     # Keep only shifts with any overlap, k in [-(h1-1), h2-1] per axis, laid out so that index
     # (h // 2, w // 2) is k = 0. find_peak reports centre - index, which is -k: the moving origin's
     # position in fixed coordinates.
-    ncc = _centre_crop(ncc, fixed.shape, moving.shape, size, xp)
-    overlap = _centre_crop(overlap, fixed.shape, moving.shape, size, xp)
+    ncc = _centre_crop(ncc, fixed.shape, moving.shape, size, xp, centre_k)
+    overlap = _centre_crop(overlap, fixed.shape, moving.shape, size, xp, centre_k)
     return ncc, overlap
 
 
-def _centre_crop(surface, fixed_shape, moving_shape, size, xp):
-    """Gather the linear-correlation shifts into an fftshift-style array of shape h1+h2-1, w1+w2-1."""
+def _centre_crop(surface, fixed_shape, moving_shape, size, xp, centre_k: tuple[int, int] = (0, 0)):
+    """Gather the linear-correlation shifts into an fftshift-style array of shape h1+h2-1, w1+w2-1.
+
+    Index ``(h // 2, w // 2)`` holds shift *centre_k* (default k = 0). Shifts outside the window, or with
+    no overlap, are NaN (0 for integer surfaces). A part of a larger image needs its window centred on
+    where the part sits (:func:`masked_find_part_offsets_at_maximum`): centred on k = 0, a third's
+    window ends exactly at the shift that puts the last third on its own place.
+    """
     out_shape = (fixed_shape[-2] + moving_shape[-2] - 1, fixed_shape[-1] + moving_shape[-1] - 1)
-    rows = (xp.arange(out_shape[0]) - out_shape[0] // 2) % size[0]
-    cols = (xp.arange(out_shape[1]) - out_shape[1] // 2) % size[1]
+    rows = (xp.arange(out_shape[0]) - out_shape[0] // 2 + centre_k[0]) % size[0]
+    cols = (xp.arange(out_shape[1]) - out_shape[1] // 2 + centre_k[1]) % size[1]
     k_lo = (-(fixed_shape[-2] - 1), -(fixed_shape[-1] - 1))
     k_hi = (moving_shape[-2] - 1, moving_shape[-1] - 1)
-    row_k = xp.arange(out_shape[0]) - out_shape[0] // 2
-    col_k = xp.arange(out_shape[1]) - out_shape[1] // 2
+    row_k = xp.arange(out_shape[0]) - out_shape[0] // 2 + centre_k[0]
+    col_k = xp.arange(out_shape[1]) - out_shape[1] // 2 + centre_k[1]
     gathered = surface[..., rows[:, None], cols[None, :]]
     in_range = (((row_k >= k_lo[0]) & (row_k <= k_hi[0]))[:, None]
                 & ((col_k >= k_lo[1]) & (col_k <= k_hi[1]))[None, :])
@@ -365,12 +375,68 @@ def masked_find_offset_at_maximum(fixed: NDArray, fixed_mask: NDArray[np.bool_] 
     RC3-v2 1506 pair 107-108 read 0.225 at the centre of mass, 9 px from a maximum of 0.553, and was
     dropped. Mosaic translate judges a pair by this NCC, so it uses this finder. Accepts NumPy or CuPy.
     """
-    xp = cp.get_array_module(fixed)
     if bandpass_sigmas is None:
         bandpass_sigmas = default_bandpass_sigmas(fixed.shape)
     f, f_valid = masked_bandpass(fixed, fixed_mask, *bandpass_sigmas)
     g, g_valid = masked_bandpass(moving, moving_mask, *bandpass_sigmas)
     ncc, overlap = masked_ncc_surface(f, f_valid, g, g_valid, min_overlap_fraction)
+    return offset_at_maximum(ncc, overlap, fixed.shape, moving.shape)
+
+
+def masked_find_part_offsets_at_maximum(fixed: NDArray, fixed_valid: NDArray[np.bool_],
+                                        moving: NDArray, moving_valid: NDArray[np.bool_],
+                                        parts: list[tuple[int, int]], axis: int,
+                                        min_overlap_fractions: list[float]) -> list[MaskedOffsetResult]:
+    """:func:`masked_find_offset_at_maximum` of parts of *fixed* against the whole of *moving*.
+
+    Each part is the slice ``[lo, hi)`` of *fixed* along *axis*. Both images must already be band-passed
+    (:func:`masked_bandpass`), so a part's pixels are exactly the whole image's. Each peak is converted
+    to the whole of *fixed*: it is the offset of *moving*'s centre from *fixed*'s centre, as the whole
+    image's peak, so a part that agrees with the whole gives the same offset. The moving side's spectra
+    are computed once for all parts. Accepts NumPy or CuPy; ops follow ``cp.get_array_module``.
+    """
+    xp = cp.get_array_module(fixed)
+    dtype = _working_dtype(fixed, moving)
+    longest = max(hi - lo for lo, hi in parts)
+    part_shape = list(fixed.shape)
+    part_shape[axis] = longest
+    size = _correlation_size(tuple(part_shape), moving.shape)
+    moving_side = _SideSpectra.create(moving, moving_valid, size, dtype)
+    results = []
+    for (lo, hi), min_overlap_fraction in zip(parts, min_overlap_fractions):
+        index = [slice(None), slice(None)]
+        index[axis] = slice(lo, hi)
+        part, part_valid = fixed[tuple(index)], fixed_valid[tuple(index)]
+        fixed_side = _SideSpectra.create(part, part_valid, size, dtype)
+        # Centre the search on the shift that puts the part where it sits in the whole image (k = lo),
+        # as the whole image's search is centred on k = 0.
+        centre_k = [0, 0]
+        centre_k[axis] = lo
+        ncc, overlap = _ncc_from_spectra(fixed_side, moving_side, size, min_overlap_fraction, xp,
+                                         centre_k=(centre_k[0], centre_k[1]))
+        result = offset_at_maximum(ncc, overlap, part.shape, moving.shape)
+        if result.overlap > 0:
+            # offset_at_maximum reads the peak as if the window were centred on k = 0, so it is lo too
+            # large along *axis*; and the part's centre sits (lo + hi) / 2 - n / 2 from the whole image's
+            # centre. Together: (hi - lo) / 2 - n / 2.
+            shift = np.zeros(2, dtype=np.float64)
+            shift[axis] = (hi - lo) / 2.0 - fixed.shape[axis] / 2.0
+            record = nornir_imageregistration.AlignmentRecord(
+                peak=np.asarray(result.record.peak, dtype=np.float64) + shift, weight=result.record.weight,
+                peak_ratio=result.record.peak_ratio)
+            result = MaskedOffsetResult(record, result.ncc, result.overlap)
+        results.append(result)
+    return results
+
+
+def offset_at_maximum(ncc: NDArray, overlap: NDArray, fixed_shape: tuple[int, ...],
+                       moving_shape: tuple[int, ...]) -> MaskedOffsetResult:
+    """Significance maximum of a masked NCC surface (3 x 3 centroid), as the centre-to-centre offset.
+
+    The second half of :func:`masked_find_offset_at_maximum`, for callers that band-pass and build the
+    surface themselves. Accepts NumPy or CuPy.
+    """
+    xp = cp.get_array_module(ncc)
     surface, eligible = surface_for_peak_finding(significance_surface(ncc, overlap, xp), xp)
     if not bool(eligible.any()):
         record = nornir_imageregistration.AlignmentRecord(peak=(0.0, 0.0), weight=0.0, peak_ratio=0.0)
@@ -379,8 +445,8 @@ def masked_find_offset_at_maximum(fixed: NDArray, fixed_mask: NDArray[np.bool_] 
     peaks, weights, peak_ratios = batched_find_peak(surface[None], eligible[None], centroid_radius=1,
                                                     peak_ratio_exclusion_radius=DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS)
     origin = np.asarray(nornir_imageregistration.EnsureNumpyArray(peaks[0]), dtype=np.float64)
-    offset = origin + (np.asarray(moving.shape[-2:], dtype=np.float64)
-                       - np.asarray(fixed.shape[-2:], dtype=np.float64)) / 2.0
+    offset = origin + (np.asarray(moving_shape[-2:], dtype=np.float64)
+                       - np.asarray(fixed_shape[-2:], dtype=np.float64)) / 2.0
 
     centre = np.asarray(surface.shape, dtype=np.int64) // 2
     row, col = (int(v) for v in np.clip(np.rint(centre - origin), 0, np.asarray(surface.shape) - 1))

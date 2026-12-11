@@ -20,19 +20,21 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import os
 from collections.abc import Callable, Iterable
 from typing import Any
 
 import nornir_pools
 import numpy as np
 from numpy.typing import NDArray
+from PIL import Image
 from scipy import stats
 
 import nornir_imageregistration
 from nornir_imageregistration import masked_correlation
 from nornir_imageregistration.settings.mosaic_tile_offset import TileOffset
 
-REPORT_VERSION = 3
+REPORT_VERSION = 4  # 4: warped_pairs, capture_warnings, warp_image
 
 # Groups smaller than this are reported but never flagged. A blank resin tile or a corner tile
 # with too little texture routinely ends up alone; flagging those would bury the joins that matter.
@@ -76,6 +78,13 @@ SEAM_CLEAN_PEAK_RATIO = 1.3
 # The whole-tile search scores shifts whose overlap holds at least this fraction of a tile, so a
 # block misplaced by most of a tile (RC3 1637: thousands of px) is still found.
 SEAM_MIN_OVERLAP_FRACTION = 0.05
+
+# The warp overlay (TranslateReport.save_warp_image) is block-averaged until its longest side is at most
+# this many px: ~1 MB as an RGB PNG, small enough to post (the capture watcher puts its URL in Slack).
+WARP_IMAGE_MAX_SIDE = 1024
+
+# capture_warnings entries about warping start with this, so set_warped_pairs can replace its own line.
+_WARP_WARNING_PREFIX = "Tissue warping:"
 
 
 @dataclasses.dataclass
@@ -149,6 +158,41 @@ class SeamCheck:
         return [p for p in self.peaks if p.misplaced]
 
 
+@dataclasses.dataclass
+class WarpedPair:
+    """A tile pair whose overlap shows the tissue warped between the two captures.
+
+    Translate measured B's offset from A on the first, centre and last third of A's overlap along its long
+    axis (``long_axis`` 'y': side-by-side tiles, thirds top to bottom; 'x': vertical neighbours, thirds left
+    to right). The centre third aligns while the two end thirds are offset in opposite directions from it
+    (arrange_mosaic.overlap_is_warped), so translate used the centre third's offset. Offsets are B's
+    centre minus A's centre, full-res px, as in the graph; whole_dy, whole_dx is the whole overlap's
+    offset, which translate did not use. end_shift_px = |first - last|; warp_px is the same after removing
+    the section's typical end pattern (lens distortion), the amount compared with
+    arrange_mosaic.WARP_MIN_END_SHIFT_PX. The centre is measured at full resolution, the ends at
+    arrange_mosaic.THIRDS_DOWNSAMPLE.
+    """
+    A: int
+    B: int
+    long_axis: str
+    centre_dy: float
+    centre_dx: float
+    first_dy: float
+    first_dx: float
+    last_dy: float
+    last_dx: float
+    whole_dy: float
+    whole_dx: float
+    end_shift_px: float
+    warp_px: float
+    centre_peak_ratio: float
+    first_peak_ratio: float
+    last_peak_ratio: float
+    centre_ncc: float
+    first_ncc: float
+    last_ncc: float
+
+
 GRAPH_COLUMNS = ('A', 'B', 'component_A', 'component_B', 'dy', 'dx', 'weight', 'ncc', 'source', 'residual_px')
 """Columns of the graph sidecar (TranslateReport.save_graph), in file order."""
 
@@ -200,6 +244,13 @@ class TranslateReport:
     joins: list[JoinCheck] = dataclasses.field(default_factory=list)
     seams: list[SeamCheck] = dataclasses.field(default_factory=list)
     review_reasons: list[str] = dataclasses.field(default_factory=list)
+    # Pairs whose overlap shows the tissue warped between captures, worst (largest warp_px) first.
+    warped_pairs: list[WarpedPair] = dataclasses.field(default_factory=list)
+    # Capture-quality findings for whoever runs the microscope (e.g. a Slack post for a new capture). They
+    # do not mean the layout is wrong, so they do not set needs_review.
+    capture_warnings: list[str] = dataclasses.field(default_factory=list)
+    # File name of the overlay of the worst warped pair (save_warp_image), in the report's folder; None if none.
+    warp_image: str | None = None
     # The final relaxed graph; written to its own file by save_graph, not to the JSON report.
     graph: list[GraphEdge] = dataclasses.field(default_factory=list)
 
@@ -211,6 +262,39 @@ class TranslateReport:
     def secondary_blocks(self) -> list[list[int]]:
         """Matched groups of MIN_SECONDARY_BLOCK_TILES or more, other than the largest, largest first."""
         return [g for g in self.matched_groups[1:] if len(g) >= MIN_SECONDARY_BLOCK_TILES]
+
+    def set_warped_pairs(self, warped: Iterable[WarpedPair]) -> None:
+        """Record the warped pairs, worst first, and the capture warning that names them."""
+        self.warped_pairs = sorted(warped, key=lambda w: (-w.warp_px, w.A, w.B))
+        self.capture_warnings = [w for w in self.capture_warnings if not w.startswith(_WARP_WARNING_PREFIX)]
+        if self.warped_pairs:
+            worst = self.warped_pairs[0]
+            self.capture_warnings.append(
+                f"{_WARP_WARNING_PREFIX} {len(self.warped_pairs)} overlap(s) show tissue warping between captures "
+                f"(centre aligned, ends offset in opposite directions); the tissue may be undercooked. Worst: "
+                f"tiles {worst.A}-{worst.B}, ends {worst.warp_px:.0f} px apart. Translate placed these pairs "
+                f"by the centre third of their overlap.")
+
+    def save_warp_image(self, path: str, tileset: nornir_imageregistration.mosaic_tileset.MosaicTileset) -> bool:
+        """Write an overlay of the worst warped pair to *path* and name it in warp_image; delete it if none.
+
+        The pair is shown at its centre-third offset: A magenta, B green, so tissue that lines up is grey
+        and tissue that does not is coloured. The crop is the overlap and the same width again of each
+        tile beside it, so the misaligned ends are visible. 8-bit RGB PNG, longest side at most
+        WARP_IMAGE_MAX_SIDE px. Host-only: reads the two tile images.
+
+        :return: True if an image was written.
+        """
+        if not self.warped_pairs:
+            if os.path.exists(path):
+                os.remove(path)
+            self.warp_image = None
+            return False
+        worst = self.warped_pairs[0]
+        overlay = _warp_overlay(tileset[worst.A], tileset[worst.B], worst)
+        Image.fromarray(overlay, mode='RGB').save(path, optimize=True)
+        self.warp_image = os.path.basename(path)
+        return True
 
     def set_known_offsets(self, used: Iterable[TileOffset], skipped: Iterable[tuple[TileOffset, str]]) -> None:
         """Record the manual offsets translate applied, and the ones it could not, with why."""
@@ -491,6 +575,48 @@ def _seam_peak(overlap: Any, image_a: NDArray[np.floating], image_b: NDArray[np.
     ratio = result.record.peak_ratio
     return SeamPeak(A=a_id, B=b_id, dy=dy, dx=dx, peak_ratio=1.0 if ratio is None else float(ratio),
                     ncc=float(result.ncc))
+
+
+def _warp_overlay(tile_a: Any, tile_b: Any, warped: WarpedPair) -> NDArray[np.uint8]:
+    """RGB overlay of two tiles placed at the warped pair's centre-third offset: A magenta, B green.
+
+    Host-only (reads the tile images). Crops to the overlap plus the overlap's width of each tile on either
+    side across the long axis; each tile is stretched between its 1st and 99th percentile in the crop.
+    """
+    image_a = np.asarray(nornir_imageregistration.LoadImage(tile_a.ImagePath, dtype=np.float32, backend='numpy'))
+    image_b = np.asarray(nornir_imageregistration.LoadImage(tile_b.ImagePath, dtype=np.float32, backend='numpy'))
+    scale = float(tile_a.image_to_source_space_scale)
+    centre_offset = np.array((warped.centre_dy, warped.centre_dx)) / scale
+    # B's origin in A's image frame: A's centre + offset - B's own centre.
+    origin_b = np.rint(np.asarray(image_a.shape) / 2.0 + centre_offset - np.asarray(image_b.shape) / 2.0).astype(int)
+    lo = np.maximum((0, 0), origin_b)
+    hi = np.minimum(image_a.shape, origin_b + np.asarray(image_b.shape))
+    if np.any(hi <= lo):
+        lo, hi = np.zeros(2, dtype=int), np.asarray(image_a.shape)
+    short = 1 if warped.long_axis == 'y' else 0
+    width = int(hi[short] - lo[short])
+    lo[short] = max(min(0, origin_b[short]), lo[short] - width)
+    hi[short] = min(max(image_a.shape[short], origin_b[short] + image_b.shape[short]), hi[short] + width)
+
+    shape = tuple(int(v) for v in hi - lo)
+    channels = []
+    for image, origin in ((image_a, np.zeros(2, dtype=int)), (image_b, origin_b)):
+        canvas = np.full(shape, np.nan, dtype=np.float32)
+        c0 = np.maximum(lo, origin)
+        c1 = np.minimum(hi, origin + np.asarray(image.shape))
+        if np.all(c1 > c0):
+            canvas[c0[0] - lo[0]:c1[0] - lo[0], c0[1] - lo[1]:c1[1] - lo[1]] =                 image[c0[0] - origin[0]:c1[0] - origin[0], c0[1] - origin[1]:c1[1] - origin[1]]
+        covered = np.isfinite(canvas)
+        if covered.any():
+            low, high = np.percentile(canvas[covered], (1, 99))
+            canvas = np.clip((canvas - low) / max(float(high - low), 1e-6), 0.0, 1.0)
+        channels.append(np.where(covered, canvas, 0.0))
+    rgb = np.stack((channels[0], channels[1], channels[0]), axis=-1)
+    factor = math.ceil(max(shape) / WARP_IMAGE_MAX_SIDE)
+    if factor > 1:
+        height, width = shape[0] // factor, shape[1] // factor
+        rgb = rgb[:height * factor, :width * factor].reshape(height, factor, width, factor, 3).mean(axis=(1, 3))
+    return np.rint(rgb * 255.0).astype(np.uint8)
 
 
 def _benjamini_hochberg(p_values: NDArray[np.floating], fdr: float) -> NDArray[np.bool_]:
