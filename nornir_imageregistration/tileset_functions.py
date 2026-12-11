@@ -540,22 +540,13 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
             del img
 
         if failed_existing:
-            if imComposite is None:
-                logger.warning(
-                    "Pyramid tile not written; %d source file(s) present but none loaded: output=%s paths=%s",
-                    len(failed_existing),
-                    OutputFileFullPath,
-                    failed_existing,
-                )
-                return
-            logger.warning(
-                "Pyramid tile incomplete; %d of %d existing source(s) failed to load: output=%s paths=%s",
-                len(failed_existing),
-                len(existing_sources),
-                OutputFileFullPath,
-                failed_existing,
-            )
-        elif imComposite is None:
+            # A present source that does not load is not empty space. Skipping it left the old tile in place, and the
+            # level was then marked built and quantized under the level rule over November pixels (RC1_Crush, 255
+            # sections, 2026-12-08). Fail the level, naming the tiles, as BuildTilePyramids does (8094279).
+            raise OSError(
+                f"Pyramid tile {OutputFileFullPath} not built: {len(failed_existing)} of {len(existing_sources)} "
+                f"source tile(s) present but unreadable: {failed_existing}")
+        if imComposite is None:
             return
 
         resize_size = (int(TileSize[0]), int(TileSize[1]))  # Convert numpy array to tuple of ints

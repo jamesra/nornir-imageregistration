@@ -22,8 +22,10 @@ def _write_tile(path: str, width: int = 64, height: int = 64) -> None:
 
 
 class TestPyramidIncompleteLoadWarning(unittest.TestCase):
-    def test_warns_when_existing_quadrant_fails_to_decode(self) -> None:
-        """#187: 3-of-4 load with a corrupt existing file must not stay silent."""
+    def test_an_existing_quadrant_that_fails_to_decode_fails_the_tile(self) -> None:
+        """#187, then RC1_Crush (2026-12-11): a present source that does not load is not empty space. A warning and a
+        tile with a black quarter (or no tile, leaving the old one) let the level be marked built over old pixels;
+        the tile now fails, naming the source."""
         with tempfile.TemporaryDirectory() as temp_dir:
             top_left = os.path.join(temp_dir, 'tl.png')
             top_right = os.path.join(temp_dir, 'tr.png')
@@ -35,8 +37,7 @@ class TestPyramidIncompleteLoadWarning(unittest.TestCase):
                 handle.write(b'not-a-png')
             output_path = os.path.join(temp_dir, 'tile.png')
 
-            with self.assertLogs(
-                    'nornir_imageregistration.tileset_functions', level='WARNING') as captured:
+            with self.assertRaises(OSError) as raised:
                 tileset_functions.CreateOneTilesetTileWithPillow(
                     (64, 64),
                     TopLeft=top_left,
@@ -46,10 +47,9 @@ class TestPyramidIncompleteLoadWarning(unittest.TestCase):
                     OutputFileFullPath=output_path,
                 )
 
-            self.assertTrue(os.path.isfile(output_path))
-            joined = '\n'.join(captured.output)
-            self.assertIn('incomplete', joined.lower())
-            self.assertIn('br.png', joined)
+            self.assertFalse(os.path.exists(output_path))
+            self.assertIn('br.png', str(raised.exception))
+            self.assertIn('unreadable', str(raised.exception))
 
     def test_missing_quadrant_still_silent(self) -> None:
         """Absent edge tiles remain an expected case without a failure warning."""
