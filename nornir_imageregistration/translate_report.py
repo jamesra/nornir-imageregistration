@@ -31,7 +31,7 @@ from PIL import Image
 from scipy import stats
 
 import nornir_imageregistration
-from nornir_imageregistration import masked_correlation
+from nornir_imageregistration import io_retry, masked_correlation
 from nornir_imageregistration.settings.mosaic_tile_offset import TileOffset
 
 REPORT_VERSION = 4  # 4: warped_pairs, capture_warnings, warp_image
@@ -292,7 +292,8 @@ class TranslateReport:
             return False
         worst = self.warped_pairs[0]
         overlay = _warp_overlay(tileset[worst.A], tileset[worst.B], worst)
-        Image.fromarray(overlay, mode='RGB').save(path, optimize=True)
+        image = Image.fromarray(overlay, mode='RGB')
+        _write_with_retry(lambda: image.save(path, optimize=True), path)
         self.warp_image = os.path.basename(path)
         return True
 
@@ -400,14 +401,27 @@ class TranslateReport:
 
     def save(self, path: str) -> None:
         """Write the report as JSON."""
-        with open(path, 'w', encoding='utf-8') as report_file:
-            json.dump(self.to_dict(), report_file, indent=1)
+        text = json.dumps(self.to_dict(), indent=1)
+
+        def write() -> None:
+            with open(path, 'w', encoding='utf-8') as report_file:
+                report_file.write(text)
+        _write_with_retry(write, path)
 
     def save_graph(self, path: str) -> None:
         """Write the graph as tab-separated text, one edge per row (GRAPH_COLUMNS); NaN is an empty cell."""
-        with open(path, 'w', encoding='utf-8', newline='\n') as graph_file:
-            graph_file.write('\t'.join(GRAPH_COLUMNS) + '\n')
-            graph_file.writelines(_graph_row(edge) for edge in self.graph)
+        text = '\t'.join(GRAPH_COLUMNS) + '\n' + ''.join(_graph_row(edge) for edge in self.graph)
+
+        def write() -> None:
+            with open(path, 'w', encoding='utf-8', newline='\n') as graph_file:
+                graph_file.write(text)
+        _write_with_retry(write, path)
+
+
+def _write_with_retry(write: Callable[[], None], path: str) -> None:
+    """Run *write*, retrying transient share errors: opening a report file over CIFS can be refused with EAGAIN
+    (Dominic 2616563, 2026-12-11: save_graph's open failed and the whole Translate stopped)."""
+    io_retry.call_with_io_retry(write, io_retry.WRITE_ATTEMPTS, io_retry.WRITE_BASE_DELAY, path)
 
 
 def load_graph(path: str) -> list[GraphEdge]:
