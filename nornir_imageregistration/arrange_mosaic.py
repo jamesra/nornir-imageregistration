@@ -34,23 +34,7 @@ match anywhere in the overlap 0.13-0.20, and the spurious peaks of section 3's d
 (rows 24-41, measured from a drifting layout in later passes) up to 0.59; at 0.5 those spurious
 links pulled the 21-30 column 250-800 px off its confident pairs. See _FindTileOffsets.
 Measured on ds4 tiles quantized at the level-1 step; since 2026-12-03 ds4 has its own finer step
-(noise_crush.level_params), so the ratio needs re-measuring on rebuilt RC1_Crush 3 and 4.
-A pair below this cut is still a match when its peak is clean (MATCH_CLEAN_PEAK_RATIO)."""
-
-MATCH_CLEAN_PEAK_RATIO = 1.5
-"""A measured tile offset whose NCC is below the MATCH_NCC_RATIO cut is still a match when its peak stands
-out: its significance is at least this many times the best significance outside the peak's 7 x 7 px
-neighbourhood (the record's peak_ratio). The NCC cut alone measures how much texture the two tiles share,
-not whether their best shift is unique: on low-texture, noisy tissue (Dominic's Canto-Soler organoid,
-OneView 4096 px tiles, section median 0.218) 48 of 68 seam pairs failed and were left at stage offsets
-that backlash had shifted 150-300 full-res px, although the translate report found clean matches for
-them; a synthetic copy of that pattern (test_translate_clean_peak_low_ncc.py) fails on the NCC cut
-alone. Calibrated on translate's own measurement (ds4, excess 1.0, band-pass + masked NCC):
-pairs that fail the NCC cut and match nowhere had peak ratios 1.01-1.37 (RC1 0004, 14 pairs, 221-2946 px
-from the final layout) and 1.22-1.31 (RPC3 0400, 3 pairs); kept pairs that agree with the final layout
-had a 5th percentile of 1.91 (RC1 0004, 1588 pairs) and 1.64 (RPC3 0400); synthetic low-texture pairs
-with true NCC 0.09-0.19 had 2.1-2.6, and unrelated tiles 1.00-1.12. Bland or no-match pairs have a
-flat significance surface (ratio near 1), so they still fail."""
+(noise_crush.level_params), so the ratio needs re-measuring on rebuilt RC1_Crush 3 and 4."""
 
 TileOverlapDetails = collections.namedtuple('TileOverlapDetails',
                                             'overlap_ID iTile overlapping_rect')
@@ -831,9 +815,8 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
     :param failed_pairs: If given, records why each pair could not be measured, keyed by pair ID;
         a pair measured successfully is removed, so across passes it holds the latest outcome.
     :param ncc_by_pair: The latest masked NCC of every pair measured so far in this translate (updated
-        here). A pair is kept only if its NCC is at least ``MATCH_NCC_RATIO`` times the median of these
-        (the median stands for what a true match looks like on this section), or its peak ratio is at least
-        ``MATCH_CLEAN_PEAK_RATIO``. Pass the same dict on every
+        here). A pair is kept only if its NCC is at least ``MATCH_NCC_RATIO`` times the median of these:
+        the median stands for what a true match looks like on this section. Pass the same dict on every
         pass, so a later pass that re-measures only a few pairs is judged against the whole section.
     :return: A layout object describing the optimal adjustment for each tile to align with each neighboring tile
     """
@@ -949,11 +932,9 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
     # pairs (from a layout that may have drifted) is judged against the whole section. Dropping a pair leaves its
     # tiles to their other neighbours, or to the stage offset if they have none (the FloatingPointError
     # branch above explains why no zero-weight spring is kept). Weight-0 records (no valid overlap or a
-    # one-value region) are dropped the same way. A pair below the cut whose peak is clean
-    # (MATCH_CLEAN_PEAK_RATIO) is kept: low NCC there means little shared texture, not a wrong shift.
+    # one-value region) are dropped the same way.
     finite_ncc = [v for v in ncc_by_pair.values() if np.isfinite(v)]
     match_threshold = MATCH_NCC_RATIO * float(np.median(finite_ncc)) if finite_ncc else 0.0
-    kept_on_clean_peak = 0
     def _unlink(tile_overlap: TileOverlap) -> None:
         """Drop the pair's spring from an earlier pass, if it has one (a new pair has none yet)."""
         a_id, b_id = tile_overlap.A.ID, tile_overlap.B.ID
@@ -968,16 +949,12 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
                 failed_pairs[tile_overlap.ID] = ("No shift has enough valid overlap, or the overlap region "
                                                  "is a single value on one side (weight 0)")
             continue
-        peak_ratio = float(offset.peak_ratio) if offset.peak_ratio is not None else float('nan')
         if ncc < match_threshold:
-            if not peak_ratio >= MATCH_CLEAN_PEAK_RATIO:
-                _unlink(tile_overlap)
-                if failed_pairs is not None:
-                    failed_pairs[tile_overlap.ID] = (f"No match: masked NCC {ncc:.3f} is below {MATCH_NCC_RATIO:g} x "
-                                                     f"the section median ({match_threshold:.3f}) and the peak ratio "
-                                                     f"{peak_ratio:.2f} is below {MATCH_CLEAN_PEAK_RATIO:g}")
-                continue
-            kept_on_clean_peak += 1
+            _unlink(tile_overlap)
+            if failed_pairs is not None:
+                failed_pairs[tile_overlap.ID] = (f"No match: masked NCC {ncc:.3f} is below {MATCH_NCC_RATIO:g} x "
+                                                 f"the section median ({match_threshold:.3f})")
+            continue
         if failed_pairs is not None:
             failed_pairs.pop(tile_overlap.ID, None)
 
@@ -1018,9 +995,6 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
     pool.wait_completion()
 
     print(("Total offset calculations: " + str(CalculationCount)))
-    if kept_on_clean_peak:
-        print(f"Kept {kept_on_clean_peak} pair(s) below the NCC cut ({match_threshold:.3f}) on a clean peak "
-              f"(peak ratio >= {MATCH_CLEAN_PEAK_RATIO:g})")
 
     return layout
 
