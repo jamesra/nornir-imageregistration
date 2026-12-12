@@ -547,6 +547,57 @@ def apply_unit_shading(image: NDArray, chunk_text: str | None, coefficients: Seq
     return True
 
 
+def tile_metadata_corrections(texts: Mapping[str, str], shading: Sequence[float] | None = None
+                              ) -> tuple[str, Sequence[float] | None] | None:
+    """
+    What a reader applies to a crushed tile from its own PNG chunks: its ``nornir_crush`` chunk text and the shade
+    coefficients (*shading* when given, else the ``nornir_shade`` chunk's when that chunk is flagged, else None).
+    None when the tile has no ``nornir_crush`` chunk, or neither a gain nor a shade field to apply.
+    """
+    crush_text = texts.get(PNG_TEXT_KEY)
+    if not crush_text:
+        return None
+    if shading is None:
+        shade_text = texts.get(tile_shading.SHADE_PNG_TEXT_KEY)
+        if shade_text:
+            chunk = tile_shading.ShadeChunk.from_text(shade_text)
+            shading = chunk.coefficients if chunk.flagged else None
+    if shading is None and unit_gain_correction(crush_text) is None:
+        return None
+    return crush_text, shading
+
+
+def apply_tile_metadata(image: NDArray, codes: NDArray, crush_text: str, shading: Sequence[float] | None,
+                        unit_max: float) -> None:
+    """
+    Correct, in place, a crushed tile loaded as ``code / unit_max`` by the gain in its ``nornir_crush`` chunk and,
+    when given, the shade field (:func:`unit_gain_correction`, :func:`apply_unit_shading`); the result stays in the
+    caller's unit (``code / unit_max``, gain 1, no shading). *codes* is the tile as stored.
+
+    Pixels stored at code 0 or ``max_code`` are clipped (no measured value: dark debris, holes the beam saturates).
+    After shading they are set to the tile's corrected minimum or maximum, so they stay uniform extrema that
+    ``CreateExtremaMask`` leaves out of registration, as before the field was applied. Host-only (NumPy).
+    """
+    params = CrushParams.from_json(crush_text)
+    to_code_unit = float(unit_max) / params.max_code
+    if to_code_unit != 1.0:
+        image *= to_code_unit
+    correction = unit_gain_correction(crush_text)
+    if correction is not None:
+        image *= correction[0]
+        image += correction[1]
+    if shading is not None:
+        apply_unit_shading(image, crush_text, shading)
+        low = codes == 0
+        if low.any():
+            image[low] = image.min()
+        high = codes >= params.max_code
+        if high.any():
+            image[high] = image.max()
+    if to_code_unit != 1.0:
+        image /= to_code_unit
+
+
 #: Raw-tile reads retry transient share errors (EBUSY/EAGAIN) this many times in all, waiting
 #: RAW_READ_BASE_DELAY seconds before the first retry and doubling: 0.5 + 1 + 2 + 4 = 7.5 s at most.
 RAW_READ_ATTEMPTS = 5

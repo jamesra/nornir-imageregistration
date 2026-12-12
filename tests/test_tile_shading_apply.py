@@ -61,8 +61,7 @@ class TestLoadDividesByTheField(unittest.TestCase):
     def _load(self, path: str, shading, dtype: typing.Any = np.float64,
               value_scale: float | None = _PARAMS.max_code) -> np.ndarray:
         return np.asarray(nornir_imageregistration.LoadImage(path, dtype=dtype, value_scale=value_scale,
-                                                             crush_gain=value_scale is not None,
-                                                             crush_shading=shading, backend='numpy'))
+                                                                crush_shading=shading, backend='numpy'))
 
     def test_ramp_comes_out_flat(self) -> None:
         for gain in (None, 1.25, 0.8):
@@ -94,7 +93,7 @@ class TestLoadDividesByTheField(unittest.TestCase):
         _write_shaded_tile(path, 1.25)
         for dtype in (np.float16, np.float32):
             default = np.asarray(nornir_imageregistration.LoadImage(
-                path, dtype=dtype, value_scale=_PARAMS.max_code, crush_gain=True, backend='numpy'))
+                path, dtype=dtype, value_scale=_PARAMS.max_code, backend='numpy'))
             np.testing.assert_array_equal(self._load(path, None, dtype=dtype), default)
 
     def test_field_needs_the_crush_unit(self) -> None:

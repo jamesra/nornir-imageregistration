@@ -107,7 +107,6 @@ class Tile:
                 self._image = nornir_imageregistration.LoadImage(self._imagepath,
                                                                  dtype=nornir_imageregistration.default_image_dtype(),
                                                                  value_scale=self._value_scale,
-                                                                 crush_gain=self._value_scale is not None,
                                                                  crush_shading=self._shading)
             except IOError:
                 prettyoutput.LogErr(f'Unable to load {self._imagepath}')
@@ -267,11 +266,10 @@ class Tile:
         coordinates.  It is the image's downsample factor, so it is >= 1: if downsampled-by-4 images are used and the
         transform is at full resolution, as is customary, this value is 4 (not 0.25).  Required; None raises ValueError.
         :param value_scale: Divide integer pixels by this fixed value when loading instead of the dtype's maximum,
-        so every tile keeps the same value unit (crushed codes). The tile's gain from its ``nornir_crush`` chunk is
-        applied too, so assembled codes are gain-corrected with gain 1. None divides by the dtype's maximum.
-        :param shading: With value_scale, the section's shade field (normalized ``tile_shading`` coefficients) the
-        codes are also divided by, evaluated at this image's size (plan ``tile_shading_correction``, phase 2). None,
-        the default, applies none.
+        so every tile keeps the same value unit (crushed codes). None divides by the dtype's maximum. Either way a
+        crushed tile is corrected by its own chunks when loaded (gain, and the flagged shade field; ``LoadImage``).
+        :param shading: With value_scale, the section's shade field (normalized ``tile_shading`` coefficients) to
+        apply instead of the tile's ``nornir_shade`` chunk. None uses the chunk's.
         """
 
         if transform is None:

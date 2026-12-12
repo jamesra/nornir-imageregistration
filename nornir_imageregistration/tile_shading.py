@@ -371,13 +371,16 @@ def applied_checksum(attributes: Mapping[str, str]) -> str | None:
 #:   within a code.
 #: - ``checksum``: the filter's ``TileShadingChecksum``; equal on two tiles means the same field.
 #:
-#: Applying it, as Assemble and AssembleTiles do (``noise_crush.unit_gain_correction``, then
+#: Applying it, as every nornir float read does (``LoadImage`` -> ``noise_crush.apply_tile_metadata``: the gain, then
 #: ``noise_crush.apply_unit_shading``): from the same image's ``nornir_crush`` chunk take ``step``, ``offset``,
 #: ``bits`` (``max_code = 2**bits - 1``) and the TileGains ``gain`` (1 when absent), and let
 #: ``h = 0.5 + offset / step``. A stored code ``q`` holds counts ``(q + h) * step``; corrected for gain and shading,
 #:
 #:     counts' = (q + h) * step / (gain * f(x, y))
 #:     code'   = (q + h) / (gain * f(x, y)) - h        (same quanta; nornir writes rint(code') clipped to 0..max_code)
+#:
+#: Codes 0 and ``max_code`` are clipped (no measured value): nornir sets them to the corrected tile's minimum and
+#: maximum, so they stay uniform extrema that registration leaves out.
 #:
 #: Cost: ``f`` depends only on the image's size, so evaluate ``inv = 1 / f`` once per section and tile size (nornir:
 #: :func:`inverse_field`, float32, cached; all tiles of a level share one size), never per tile. Per tile, ``a[q] =

@@ -35,26 +35,26 @@ class TestCrushedGain(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _load(self, crush_gain: bool) -> np.ndarray:
+    def _load(self, apply_metadata: bool) -> np.ndarray:
         image = nornir_imageregistration.LoadImage(self.path, dtype=np.float64, value_scale=_PARAMS.max_code,
-                                                   crush_gain=crush_gain, backend='numpy')
+                                                   apply_metadata=apply_metadata, backend='numpy')
         return np.asarray(image) * _PARAMS.max_code
 
     def test_no_gain_loads_the_codes(self) -> None:
-        np.testing.assert_allclose(self._load(crush_gain=True), self.codes)
+        np.testing.assert_allclose(self._load(apply_metadata=True), self.codes)
 
     def test_gain_is_applied_in_code_units(self) -> None:
         self.assertTrue(tile_gains.stamp_gain_png(self.path, 1.25))
 
-        np.testing.assert_allclose(self._load(crush_gain=True), _corrected_codes(self.codes, _PARAMS, 1.25),
+        np.testing.assert_allclose(self._load(apply_metadata=True), _corrected_codes(self.codes, _PARAMS, 1.25),
                                    atol=1e-4)
-        np.testing.assert_allclose(self._load(crush_gain=False), self.codes)
+        np.testing.assert_allclose(self._load(apply_metadata=False), self.codes)
 
     def test_gain_of_one_and_missing_chunk_change_nothing(self) -> None:
         self.assertIsNone(noise_crush.unit_gain_correction(None))
         self.assertIsNone(noise_crush.unit_gain_correction(_PARAMS.to_json()))
         tile_gains.stamp_gain_png(self.path, 1.0)
-        np.testing.assert_allclose(self._load(crush_gain=True), self.codes)
+        np.testing.assert_allclose(self._load(apply_metadata=True), self.codes)
 
     def test_pyramid_tile_keeps_the_crush_chunk(self) -> None:
         names = []

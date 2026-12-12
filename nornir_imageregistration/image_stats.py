@@ -479,7 +479,12 @@ def __PruneFileSciPy__(filename: str, MaxOverlap: float = 0.15, **kwargs):
     #         # PrettyOutput.LogErr(filename + ' not found when attempting prune')
     #         return None
 
-    Im = nornir_imageregistration.ImageParamToImageArray(filename)
+    if isinstance(filename, str):
+        # In stored code units (value_scale 1), corrected by the tile's own gain and flagged shade field like every
+        # other reader (LoadImage).
+        Im = nornir_imageregistration.LoadImage(filename, dtype=numpy.float64, value_scale=1.0)
+    else:
+        Im = nornir_imageregistration.ImageParamToImageArray(filename)
     (Height, Width) = Im.shape
 
     StdDevList = []

@@ -214,7 +214,7 @@ def test_a_reader_following_the_chunk_reproduces_nornir(folder, shape):
 
     reference = _reference_reader(path)
     nornir = nornir_imageregistration.LoadImage(
-        path, dtype=np.float32, backend='numpy', value_scale=PARAMS.max_code, crush_gain=True,
+        path, dtype=np.float32, backend='numpy', value_scale=PARAMS.max_code,
         crush_shading=tile_shading.applied_coefficients(ATTRIBUTES))
     nornir_codes = np.asarray(nornir, dtype=np.float64) * PARAMS.max_code
     assert np.abs(nornir_codes - reference).max() < 1e-3  # float32 rounding, far below a code
