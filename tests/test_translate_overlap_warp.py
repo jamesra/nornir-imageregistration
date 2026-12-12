@@ -201,6 +201,16 @@ class TestOverlapIsWarpedRule(unittest.TestCase):
         # Ends further apart than any real warp: an end third matched an artifact (Dominic 2616567, 2819 px).
         huge = arrange_mosaic.WARP_MAX_END_SHIFT_PX / _SCALE * 0.6
         self.assertFalse(self.warped(self.thirds((0, -huge), (0, huge))))
+        # ...but it is still placed by its centre third: keeping the whole overlap's offset cost 2616567 all 3
+        # group joins on 1.7.58-1.7.60.
+        huge_thirds = self.thirds((0, -huge), (0, huge))
+        assert huge_thirds.centre is not None
+        whole = nornir_imageregistration.AlignmentRecord(
+            peak=np.asarray(huge_thirds.centre.peak) + (0.0, 2 * arrange_mosaic.WARP_MIN_CENTRE_SHIFT_PX / _SCALE),
+            weight=10.0)
+        warp_px = arrange_mosaic.centre_third_warp_px(huge_thirds, whole, _SCALE, self.cut)
+        self.assertIsNotNone(warp_px)
+        self.assertGreater(warp_px, arrange_mosaic.WARP_MAX_END_SHIFT_PX)
         # Both ends off the same way: not opposite.
         self.assertFalse(self.warped(self.thirds((0, far), (0, 2.5 * far))))
         # A third below the NCC cut is no evidence, even with a clean peak (RC1 0004: false far matches).

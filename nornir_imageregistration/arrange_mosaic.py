@@ -65,10 +65,12 @@ centre-shift test below, not this one, keeps RC1's 41-52 px pairs out: their who
 within 26 px of the centre third."""
 
 WARP_MAX_END_SHIFT_PX = 1000.0
-"""Ends further apart than this (full-res px) are a false match of an end third, not warping: the pair keeps
-its whole-overlap offset and is not reported. Real warping on Dominic 2616562-68 (1.7.55, 2026-12-11) gave
-41-163 px across 90 pairs; the two pairs above it, 2245 and 2819 px on 2616567, had end thirds matching a
-straight dark line through the overlap (a tile-edge or fold artifact) with flat peaks (ratios 1.01-1.09)."""
+"""Ends further apart than this (full-res px) are a false match of an end third, not warping: the pair is
+not reported, but it is still placed by its centre third. Real warping on Dominic 2616562-68 (1.7.55,
+2026-12-11) gave 41-163 px across 90 pairs; the two pairs above it, 2245 and 2819 px on 2616567, had end
+thirds matching a straight dark line through the overlap (a tile-edge or fold artifact) with flat peaks
+(ratios 1.01-1.09). 1.7.58-1.7.60 also gave such pairs their whole-overlap offset: 2616567 then lost all 3
+group joins and its flagged seams rose from 28 to 43, so the centre third was the better placement."""
 
 WARP_MIN_CENTRE_SHIFT_PX = 32.0
 """A warped pair is placed by its centre third only when the whole overlap's match lies more than this
@@ -921,24 +923,36 @@ def _warp_reference(thirds: Iterable[OverlapThirds], match_threshold: float) -> 
     return reference
 
 
-def overlap_is_warped(thirds: OverlapThirds, whole: nornir_imageregistration.AlignmentRecord,
-                      image_to_source_space_scale: float, match_threshold: float,
-                      reference: WarpReference | None = None) -> bool:
-    """True when the tissue in a pair's overlap is warped so that the whole overlap's match leaves the centre.
+def centre_third_warp_px(thirds: OverlapThirds, whole: nornir_imageregistration.AlignmentRecord,
+                         image_to_source_space_scale: float, match_threshold: float,
+                         reference: WarpReference | None = None) -> float | None:
+    """How far apart a pair's end thirds are (full-res px) when translate should place it by its centre third, else None.
 
     All three thirds must match (_third_is_match). After removing the section's typical pattern
     (*reference*, _warp_reference), the two end thirds must be displaced from the centre third in opposite
     directions and differ from each other by more than WARP_MIN_END_SHIFT_PX; and the *whole* overlap's
-    offset must lie more than WARP_MIN_CENTRE_SHIFT_PX from the centre third's. All in full-res px.
+    offset must lie more than WARP_MIN_CENTRE_SHIFT_PX from the centre third's. All in full-res px. There is
+    no upper limit here: overlap_is_warped decides which of these are reported as tissue warping.
     """
     records = (thirds.first, thirds.centre, thirds.last)
     if not all(_third_is_match(r, match_threshold) for r in records):
-        return False
+        return None
     opposite, warp_px = _warp_px(thirds, image_to_source_space_scale, reference)
-    if not opposite or not WARP_MIN_END_SHIFT_PX < warp_px <= WARP_MAX_END_SHIFT_PX:
-        return False
+    if not opposite or warp_px <= WARP_MIN_END_SHIFT_PX:
+        return None
     off_centre = np.asarray(whole.peak, dtype=np.float64) - np.asarray(thirds.centre.peak, dtype=np.float64)  # type: ignore[union-attr]
-    return float(np.linalg.norm(off_centre)) * image_to_source_space_scale > WARP_MIN_CENTRE_SHIFT_PX
+    if float(np.linalg.norm(off_centre)) * image_to_source_space_scale <= WARP_MIN_CENTRE_SHIFT_PX:
+        return None
+    return warp_px
+
+
+def overlap_is_warped(thirds: OverlapThirds, whole: nornir_imageregistration.AlignmentRecord,
+                      image_to_source_space_scale: float, match_threshold: float,
+                      reference: WarpReference | None = None) -> bool:
+    """True when the tissue in a pair's overlap is warped: placed by its centre third (centre_third_warp_px)
+    with ends at most WARP_MAX_END_SHIFT_PX apart."""
+    warp_px = centre_third_warp_px(thirds, whole, image_to_source_space_scale, match_threshold, reference)
+    return warp_px is not None and warp_px <= WARP_MAX_END_SHIFT_PX
 
 
 def _warp_px(thirds: OverlapThirds, image_to_source_space_scale: float,
@@ -1003,9 +1017,16 @@ def _use_centre_third_of_warped_pairs(
     """
     reference = _warp_reference(thirds_by_pair.values(), match_threshold)
     tasks = {}
+    reported: set[tuple[int, int]] = set()
     for tile_overlap, offset in measured:
         thirds = getattr(offset, 'overlap_thirds', None)
-        if thirds is not None and overlap_is_warped(thirds, offset, downsample, match_threshold, reference):
+        warp_px = None if thirds is None else centre_third_warp_px(thirds, offset, downsample, match_threshold,
+                                                                   reference)
+        if warp_px is not None:
+            if warp_px <= WARP_MAX_END_SHIFT_PX:
+                reported.add(tile_overlap.ID)
+            elif warped_by_pair is not None:
+                warped_by_pair.pop(tile_overlap.ID, None)
             tasks[tile_overlap.ID] = pool.add_task(
                 f"Centre third {tile_overlap.ID[0]} -> {tile_overlap.ID[1]}", __tile_offset_remote,
                 tile_overlap.A.ImagePath, tile_overlap.B.ImagePath, tile_overlap.scaled_overlapping_source_rect_A,
@@ -1025,15 +1046,16 @@ def _use_centre_third_of_warped_pairs(
             except (FloatingPointError, ValueError):
                 centre = None
             if centre is not None and centre.weight > 0:
-                if warped_by_pair is not None:
+                if warped_by_pair is not None and tile_overlap.ID in reported:
                     warped_by_pair[tile_overlap.ID] = _warped_pair(tile_overlap, offset.overlap_thirds,  # type: ignore[attr-defined]
                                                                    offset, centre, downsample, reference)
                 offset = centre
             elif warped_by_pair is not None:
                 warped_by_pair.pop(tile_overlap.ID, None)
         result.append((tile_overlap, offset))
-    print(f"{len(tasks)} pair(s) show tissue warping (centre aligned, ends offset in opposite directions); "
-          f"their offsets come from the centre third of the overlap")
+    print(f"{len(tasks)} pair(s) placed by the centre third of the overlap (centre aligned, ends offset in opposite "
+          f"directions); {len(reported)} of them show tissue warping, the rest have ends over "
+          f"{WARP_MAX_END_SHIFT_PX:.0f} px apart (a false end match)")
     return result
 
 
