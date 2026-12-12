@@ -64,6 +64,12 @@ join of the two capture halves, captured about 82 min apart, had p50 71 and p90 
 centre-shift test below, not this one, keeps RC1's 41-52 px pairs out: their whole-overlap match sat
 within 26 px of the centre third."""
 
+WARP_MAX_END_SHIFT_PX = 1000.0
+"""Ends further apart than this (full-res px) are a false match of an end third, not warping: the pair keeps
+its whole-overlap offset and is not reported. Real warping on Dominic 2616562-68 (1.7.55, 2026-12-11) gave
+41-163 px across 90 pairs; the two pairs above it, 2245 and 2819 px on 2616567, had end thirds matching a
+straight dark line through the overlap (a tile-edge or fold artifact) with flat peaks (ratios 1.01-1.09)."""
+
 WARP_MIN_CENTRE_SHIFT_PX = 32.0
 """A warped pair is placed by its centre third only when the whole overlap's match lies more than this
 (full-res px) from the centre third's; otherwise the offset would not change and nothing is reported. On
@@ -929,7 +935,7 @@ def overlap_is_warped(thirds: OverlapThirds, whole: nornir_imageregistration.Ali
     if not all(_third_is_match(r, match_threshold) for r in records):
         return False
     opposite, warp_px = _warp_px(thirds, image_to_source_space_scale, reference)
-    if not opposite or warp_px <= WARP_MIN_END_SHIFT_PX:
+    if not opposite or not WARP_MIN_END_SHIFT_PX < warp_px <= WARP_MAX_END_SHIFT_PX:
         return False
     off_centre = np.asarray(whole.peak, dtype=np.float64) - np.asarray(thirds.centre.peak, dtype=np.float64)  # type: ignore[union-attr]
     return float(np.linalg.norm(off_centre)) * image_to_source_space_scale > WARP_MIN_CENTRE_SHIFT_PX

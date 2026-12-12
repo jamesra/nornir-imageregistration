@@ -198,6 +198,9 @@ class TestOverlapIsWarpedRule(unittest.TestCase):
         far = arrange_mosaic.WARP_MIN_END_SHIFT_PX / _SCALE * 0.6  # each end; 1.2 x the limit apart
         self.assertTrue(self.warped(self.thirds((0, -far), (0, far))))
         self.assertFalse(self.warped(self.thirds((0, -far * 0.7), (0, far * 0.7))))
+        # Ends further apart than any real warp: an end third matched an artifact (Dominic 2616567, 2819 px).
+        huge = arrange_mosaic.WARP_MAX_END_SHIFT_PX / _SCALE * 0.6
+        self.assertFalse(self.warped(self.thirds((0, -huge), (0, huge))))
         # Both ends off the same way: not opposite.
         self.assertFalse(self.warped(self.thirds((0, far), (0, 2.5 * far))))
         # A third below the NCC cut is no evidence, even with a clean peak (RC1 0004: false far matches).
