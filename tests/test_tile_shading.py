@@ -54,7 +54,7 @@ def _max_quanta(field: tile_shading.ShadeField, terms) -> float:
     return float(np.abs(tile_shading.evaluate(field.coefficients, 256, 256) - truth).max() * field.level / Q)
 
 
-def test_ramp_with_debris_is_fitted_within_a_tenth_of_a_quantum_and_the_debris_is_clipped():
+def test_ramp_with_debris_is_fitted_within_a_tenth_of_a_quantum_and_the_debris_is_clipped(monkeypatch):
     field = _field(RAMP, debris=True)
     assert field is not None
     assert _max_quanta(field, RAMP) < 0.1
@@ -62,7 +62,9 @@ def test_ramp_with_debris_is_fitted_within_a_tenth_of_a_quantum_and_the_debris_i
     assert field.flagged(Q)
     assert field.ratios['top'] == pytest.approx(0.9621, abs=0.002)
     assert field.ratios['bottom'] == pytest.approx(1.0334, abs=0.002)
-    # Without the clip the fragments pull the top-left down by much more than a tenth of a quantum.
+    # Without the clip (and with every tile in the fit) the fragments pull the top-left down by much more than a
+    # tenth of a quantum.
+    monkeypatch.setattr(tile_shading.mixed_tiles, '__defaults__', (float('inf'),))
     unclipped = _field(RAMP, debris=True, clip_sigmas=1e9)
     assert _max_quanta(unclipped, RAMP) > 0.5
 
@@ -288,3 +290,53 @@ def test_shade_field_judges_its_recorded_values():
 def test_a_field_that_is_not_positive_is_refused():
     with pytest.raises(ValueError):
         tile_shading.corrected_codes((0.1, 0.0, 0.5, 0.0, 0.0, 0.0), 100.0)
+
+
+def _section_with_resin_edge(shade_terms, edge_tiles: int, empty_tiles: int, seed: int = 5):
+    """
+    Shaded tissue tiles; ``edge_tiles`` hold bright resin past the same diagonal, ``empty_tiles`` are all resin
+    (RC2-v2 0011: 18 edge and 42 empty of 183). The empty tiles widen each pixel's spread, so the clip keeps the edge
+    tiles' resin.
+    """
+    tiles, gains = _section(shade_terms, debris=False, seed=seed)
+    yy, xx = np.mgrid[0:SIZE, 0:SIZE]
+    resin = (xx - yy) > SIZE * 0.2  # upper right of every edge tile, as along a diagonal tissue boundary
+    shade = tile_shading.evaluate(shade_terms, SIZE, SIZE)
+    for k in range(edge_tiles):
+        img, valid = tiles[k]
+        img = img.copy()
+        img[resin & valid] = (2.6 * LEVEL * shade * gains[k])[resin & valid]
+        tiles[k] = (img, valid)
+    for k in range(edge_tiles, edge_tiles + empty_tiles):
+        _img, valid = tiles[k]
+        tiles[k] = ((2.6 * LEVEL * shade * gains[k] * valid).astype(np.float32), valid)
+    return tiles, gains
+
+
+def _field_of(tiles, gains, **kwargs):
+    accumulator = tile_shading.ShadeAccumulator(range(len(tiles)), long_side=64)
+    for k, (img, valid) in enumerate(tiles):
+        accumulator.add(k, img, valid)
+    return accumulator.field(gains, **kwargs)
+
+
+@pytest.mark.parametrize('terms', [FLAT, RAMP], ids=['flat', 'ramp'])
+def test_tiles_across_a_tissue_resin_edge_do_not_shape_the_field(terms, monkeypatch):
+    """RC2-v2 0011 (2026-12-14): 18-21 of 183 tiles straddle the tissue/resin boundary and printed a 6 q ramp."""
+    tiles, gains = _section_with_resin_edge(terms, edge_tiles=8, empty_tiles=18)
+    field = _field_of(tiles, gains)
+    assert field is not None
+    assert field.mixed_tiles == 8
+    assert field.tiles == TILES - 8
+    assert _max_quanta(field, terms) < 0.1
+    # Before (every tile in the fit): the edge tiles' shared orientation is fitted as shading.
+    monkeypatch.setattr(tile_shading.mixed_tiles, '__defaults__', (float('inf'),))
+    before = _field_of(tiles, gains)
+    assert before is not None and before.mixed_tiles == 0
+    assert _max_quanta(before, terms) > 1.0
+
+
+def test_a_shaded_section_leaves_no_tile_out():
+    """Real shading is in every tile: it raises the median tile's range, so no tile stands out."""
+    field = _field(RAMP, debris=False)
+    assert field is not None and field.mixed_tiles == 0

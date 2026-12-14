@@ -551,7 +551,8 @@ def tile_metadata_corrections(texts: Mapping[str, str], shading: Sequence[float]
                               ) -> tuple[str, Sequence[float] | None] | None:
     """
     What a reader applies to a crushed tile from its own PNG chunks: its ``nornir_crush`` chunk text and the shade
-    coefficients (*shading* when given, else the ``nornir_shade`` chunk's when that chunk is flagged, else None).
+    coefficients (*shading* when given, else the ``nornir_shade`` chunk's whatever its flag, else None; James,
+    2026-12-14: every section is corrected).
     None when the tile has no ``nornir_crush`` chunk, or neither a gain nor a shade field to apply.
     """
     crush_text = texts.get(PNG_TEXT_KEY)
@@ -560,8 +561,7 @@ def tile_metadata_corrections(texts: Mapping[str, str], shading: Sequence[float]
     if shading is None:
         shade_text = texts.get(tile_shading.SHADE_PNG_TEXT_KEY)
         if shade_text:
-            chunk = tile_shading.ShadeChunk.from_text(shade_text)
-            shading = chunk.coefficients if chunk.flagged else None
+            shading = tile_shading.ShadeChunk.from_text(shade_text).coefficients
     if shading is None and unit_gain_correction(crush_text) is None:
         return None
     return crush_text, shading

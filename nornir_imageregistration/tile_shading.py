@@ -20,7 +20,9 @@ review question q001335 ("clipped-deg2", 2026-12-09):
    section's level-1 quanta (``noise_crush.shading_quantum``). In effect the surface departs from its mean by at least
    half a quantum somewhere: every range of 1 q or more is flagged, none below 0.5 q. The range (max - min) in quanta
    is still recorded and logged as a diagnostic (RC3-v2: clean sections 0.6-1.0 q, camera-artifact sections 1.3-5.5
-   q). Below :data:`MIN_TILES` tiles the mean is tissue, not shading, and nothing is measured.
+   q). Below :data:`MIN_TILES` tiles the mean is tissue, not shading, and nothing is measured. The flag is recorded
+   only: every measured field is applied (James, 2026-12-14, RC2-v2 "Yes" and RC3-v2 "Every section"), since a flat
+   field changes no code and a real one is wanted where the flag missed it.
 
 Why reductions and not the tiles: the field is a smooth degree-2 surface fitted on a 64 x 64 grid, so per-pixel
 clipping at the tile's own resolution buys nothing (validated against RC3's per-pixel method at downsample 4 on a
@@ -50,7 +52,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 #: Version of the method below; part of every recorded field, so a changed method can be told apart.
-FIELD_VERSION = 1
+#: 2: tiles holding a large content edge are left out of the fit (:data:`MIXED_TILE_RANGE_RATIO`).
+FIELD_VERSION = 2
 #: Long side, in pixels, of each tile's block-mean reduction (a 4096-pixel tile: 16 x 16 pixel blocks).
 REDUCED_LONG_SIDE = 256
 #: Largest memory for a section's reductions (block means float32 + valid counts); larger sections reduce further.
@@ -65,6 +68,17 @@ FIT_GRID = 64
 TERMS: tuple[tuple[int, int], ...] = ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2))
 #: Fewer tiles than this: the per-pixel mean is tissue, not shading (plan, "Check and flag").
 MIN_TILES = 50
+#: A tile whose own degree-2 surface (divided by its mean) spans more than this many times the median tile's is left
+#: out of the field: it holds a large-scale content edge, not shading. RC2-v2 0011 (2026-12-14): the 18-21 tiles across
+#: the diagonal tissue/resin boundary span about 1.5 against 0.1 for tissue, and their shared orientation printed a
+#: 6.06 q ramp into the field (overlap mismatch 1.1% raw, 8.1% corrected); without them the field is 0.86 q. Real
+#: shading is in every tile, so it raises the median too and no tile of a shaded section stands out. RC2's sweep
+#: (2026-12-14): 4 left out 15 of 0011's 18 boundary tiles (1.81 q, mismatch 1.73%); 3 leaves out all 18 plus 7
+#: (0.90 q, 1.20%) and only 2-3 tiles of 0033/0377/0224, whose correction is unchanged (0.354%, 1.07%); 2 starts taking
+#: real tiles (19 on 0033, 197 of 883 on 1379).
+MIXED_TILE_RANGE_RATIO = 3.0
+#: ... and spans at least this fraction of its mean, so near-flat sections (median ~0) leave no tile out.
+MIXED_TILE_MIN_RANGE = 0.05
 #: Pixels per axis of the grid the surface is evaluated on for its range and box ratios (RC3 used 1024: level 4).
 EVAL_SIZE = 1024
 #: Side of the boxes, as a fraction of the tile, whose surface means are compared with the centre box (RC3: 5%).
@@ -142,6 +156,8 @@ class ShadeField:
     #: Shape of each tile's reduction (rows, columns) the field was measured on.
     reduced_shape: tuple[int, int]
     version: int = FIELD_VERSION
+    #: Tiles with data left out as holding a large content edge (:func:`mixed_tiles`).
+    mixed_tiles: int = 0
 
     def range_quanta(self, quantum: float) -> float:
         """The surface's range in crush quanta of ``quantum`` counts (``noise_crush.shading_quantum``)."""
@@ -179,7 +195,7 @@ class ShadeField:
                    rejected_fraction=float(values['rejected_fraction']),
                    ratios={str(k): float(v) for k, v in values['ratios'].items()},
                    reduced_shape=(int(values['reduced_shape'][0]), int(values['reduced_shape'][1])),
-                   version=int(values.get('version', FIELD_VERSION)))
+                   version=int(values.get('version', FIELD_VERSION)), mixed_tiles=int(values.get('mixed_tiles', 0)))
 
     def coefficients_text(self) -> str:
         """The normalized coefficients as recorded on a filter (comma-separated, :data:`TERMS` order)."""
@@ -201,7 +217,8 @@ class ShadeField:
         else:
             size = f"range {100.0 * self.range_counts / self.level:.2f}% of the mean (no crush quantum: not flagged)"
         ratios = ', '.join(f"{name} {value:.3f}" for name, value in self.ratios.items())
-        return (f"{self.tiles} tiles, {size}; vs centre: {ratios}; "
+        left_out = f" ({self.mixed_tiles} edge tiles left out)" if self.mixed_tiles else ""
+        return (f"{self.tiles} tiles{left_out}, {size}; vs centre: {ratios}; "
                 f"{100.0 * self.rejected_fraction:.2f}% clipped")
 
 
@@ -332,12 +349,9 @@ def inverse_field(coefficients: tuple[float, ...], height: int, width: int) -> N
 
 def applied_coefficients(attributes: Mapping[str, str]) -> tuple[float, ...] | None:
     """
-    The coefficients a reader divides a filter's tiles by: the recorded ``TileShading`` when ``TileShadingFlagged`` is
-    True (:func:`flagged`, judged by TileGains when it records or re-judges the field), otherwise None (nothing
-    applied).
+    The coefficients a reader divides a filter's tiles by: the recorded ``TileShading``, on every section that has one
+    (James, 2026-12-14: every section; ``TileShadingFlagged`` is a recorded judgement only), otherwise None.
     """
-    if attributes.get('TileShadingFlagged') != 'True':
-        return None
     text = attributes.get('TileShading')
     if not text:
         return None
@@ -366,9 +380,9 @@ def applied_checksum(attributes: Mapping[str, str]) -> str | None:
 #:   ``x = (c + 0.5) / width * 2 - 1`` and ``y = (r + 0.5) / height * 2 - 1``; row 0 is the PNG's top row, width and
 #:   height are this image's own. A tile at any pyramid level covers the same piece of the section as at level 1, so
 #:   the same six numbers serve every level, evaluated on that level's pixel grid.
-#: - ``flagged``: whether nornir corrects the section (:func:`flagged`). Assembled images and tilesets are divided by
-#:   the field only when it is true; a reader that wants to match them does the same. False: measured, and flat to
-#:   within a code.
+#: - ``flagged``: whether the field moves a uniform tile at the section's mean code by a whole code (:func:`flagged`);
+#:   a judgement only. Since 2026-12-14 assembled images and tilesets are divided by the field whatever its flag; a
+#:   reader that wants to match them does the same.
 #: - ``checksum``: the filter's ``TileShadingChecksum``; equal on two tiles means the same field.
 #:
 #: Applying it, as every nornir float read does (``LoadImage`` -> ``noise_crush.apply_tile_metadata``: the gain, then
@@ -527,6 +541,39 @@ def _box_mean(surface: NDArray, row: int, column: int) -> float:
     return float(surface[y:y + bh, x:x + bw].mean())
 
 
+def tile_surface_ranges(means: NDArray, counts: NDArray, size: int = 33) -> NDArray:
+    """
+    Each tile's own degree-2 surface range (max - min over the tile) divided by its mean; NaN for a tile without
+    enough data (a tile's gain scales its surface and its mean alike, so it cancels). Host-only: NumPy.
+    """
+    out = np.full(means.shape[0], np.nan)
+    for k in range(means.shape[0]):
+        reduced = np.where(counts[k] > 0, means[k].astype(np.float64), np.nan)
+        level = float(np.nanmean(reduced)) if np.isfinite(reduced).any() else float('nan')
+        if not np.isfinite(level) or level <= 0:
+            continue
+        try:
+            surface = evaluate(fit_surface(reduced / level, grid=min(FIT_GRID, 16)), size, size)
+        except ValueError:
+            continue
+        out[k] = float(surface.max() - surface.min())
+    return out
+
+
+def mixed_tiles(means: NDArray, counts: NDArray, ratio: float = MIXED_TILE_RANGE_RATIO) -> NDArray:
+    """
+    Tiles to leave out of the field: their own surface spans more than ``ratio`` times the median tile's
+    (:data:`MIXED_TILE_RANGE_RATIO`) and at least :data:`MIXED_TILE_MIN_RANGE`, i.e. they hold a large content edge
+    such as tissue against empty resin.
+    """
+    ranges = tile_surface_ranges(means, counts)
+    finite = np.isfinite(ranges)
+    if not finite.any():
+        return np.zeros(means.shape[0], dtype=bool)
+    median = float(np.median(ranges[finite]))
+    return finite & (ranges > max(ratio * median, MIXED_TILE_MIN_RANGE))
+
+
 def field_from_reductions(means: NDArray, counts: NDArray, gains: NDArray, min_tiles: int = MIN_TILES,
                           clip_sigmas: float = CLIP_SIGMAS) -> ShadeField | None:
     """
@@ -534,10 +581,14 @@ def field_from_reductions(means: NDArray, counts: NDArray, gains: NDArray, min_t
     than ``min_tiles`` tiles have data.
     """
     has_data = (counts > 0).reshape(counts.shape[0], -1).any(axis=1)
-    tiles = int(has_data.sum())
+    if int(has_data.sum()) < min_tiles:
+        return None
+    mixed = has_data & mixed_tiles(means, counts)
+    use = has_data & ~mixed
+    tiles = int(use.sum())
     if tiles < min_tiles:
         return None
-    image, rejected, total = clipped_mean(means[has_data], counts[has_data], np.asarray(gains)[has_data],
+    image, rejected, total = clipped_mean(means[use], counts[use], np.asarray(gains)[use],
                                           clip_sigmas=clip_sigmas)
     raw = fit_surface(image)
     surface = evaluate(raw, EVAL_SIZE, EVAL_SIZE)
@@ -547,7 +598,7 @@ def field_from_reductions(means: NDArray, counts: NDArray, gains: NDArray, min_t
     return ShadeField(coefficients=tuple(float(c) / level for c in raw), level=level,
                       range_counts=float(surface.max() - surface.min()), tiles=tiles,
                       rejected_fraction=rejected / max(total, 1), ratios=ratios,
-                      reduced_shape=(int(means.shape[1]), int(means.shape[2])))
+                      reduced_shape=(int(means.shape[1]), int(means.shape[2])), mixed_tiles=int(mixed.sum()))
 
 
 class ShadeAccumulator:

@@ -69,15 +69,17 @@ def test_a_registration_read_gets_gain_and_flagged_shading_in_its_own_unit(folde
     np.testing.assert_allclose(_load(path) * 255, expected, atol=2e-3)
 
 
-def test_an_unflagged_field_is_not_applied(folder):
+def test_an_unflagged_field_is_applied_too(folder):
+    """James, 2026-12-14: every section is corrected; the flag is a recorded judgement only."""
     codes = _codes()
     path = _write(folder, codes, flagged=False)
-    np.testing.assert_allclose(_load(path) * 255, _expected_codes(codes, GAIN, None), atol=2e-3)
+    expected = _expected_codes(codes, GAIN, tile_shading.parse_coefficients(COEFFICIENTS_TEXT))
+    np.testing.assert_allclose(_load(path) * 255, expected, atol=2e-3)
 
 
-def test_a_tile_without_gain_or_flag_loads_unchanged(folder):
+def test_a_tile_without_gain_or_field_loads_unchanged(folder):
     codes = _codes()
-    path = _write(folder, codes, flagged=False, gain=None)
+    path = _write(folder, codes, flagged=None, gain=None)
     raw = nornir_imageregistration.LoadImage(path, dtype=np.float32, backend='numpy', apply_metadata=False)
     np.testing.assert_array_equal(_load(path), np.asarray(raw, dtype=np.float64))
 

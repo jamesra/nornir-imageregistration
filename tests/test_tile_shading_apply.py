@@ -124,9 +124,14 @@ class TestAppliedCoefficients(unittest.TestCase):
         np.testing.assert_allclose(np.asarray(applied), np.asarray(_COEFFICIENTS), atol=1e-6)
         self.assertEqual(tile_shading.applied_checksum(attributes), 'abc')
 
-    def test_unflagged_or_missing_field_is_not_applied(self) -> None:
-        for attributes in ({}, dict(self._RECORD, TileShadingFlagged='False'), dict(self._RECORD),
-                           {'TileShadingFlagged': 'True'}):
+    def test_unflagged_field_is_applied_too(self) -> None:
+        """James, 2026-12-14: every section is corrected; ``TileShadingFlagged`` is a recorded judgement only."""
+        for attributes in (dict(self._RECORD, TileShadingFlagged='False'), dict(self._RECORD)):
+            self.assertIsNotNone(tile_shading.applied_coefficients(attributes), attributes)
+            self.assertEqual(tile_shading.applied_checksum(attributes), 'abc')
+
+    def test_missing_field_is_not_applied(self) -> None:
+        for attributes in ({}, {'TileShadingFlagged': 'True'}):
             self.assertIsNone(tile_shading.applied_coefficients(attributes), attributes)
             self.assertIsNone(tile_shading.applied_checksum(attributes), attributes)
 
