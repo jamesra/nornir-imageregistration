@@ -135,7 +135,13 @@ def _patch_pathfinder_canary_subprocess() -> None:
                 return str(loaded.abs_path)
             return None
 
-        pf_mod._resolve_system_loaded_abs_path_in_subprocess.cache_clear()
+        canary = getattr(pf_mod, '_resolve_system_loaded_abs_path_in_subprocess', None)
+        if canary is None:
+            # cuda-pathfinder 1.10 dropped this private hook (1.7.63 failed every import on build2, 2026-12-14):
+            # nothing to patch, so keep its own lookup.
+            _pathfinder_canary_patched = True
+            return
+        canary.cache_clear()
         pf_mod._resolve_system_loaded_abs_path_in_subprocess = _resolve_inprocess
         try:
             import cuda.pathfinder._headers.find_nvidia_headers as _hdr_mod
