@@ -53,6 +53,18 @@ had a 5th percentile of 1.91 (RC1 0004, 1588 pairs) and 1.64 (RPC3 0400); synthe
 with true NCC 0.09-0.19 had 2.1-2.6, and unrelated tiles 1.00-1.12. Bland or no-match pairs have a
 flat significance surface (ratio near 1), so they still fail."""
 
+CENTRE_WINDOW_PX = 256
+"""Translate also measures a window this long (px of the images it correlates) from the centre of each pair's
+overlap along its long axis, across the overlap's full width, when the overlap is at least that long, and uses
+the window's offset when its NCC r is higher than the whole overlap's. James (2026-12-12): "When an overlap is
+found, use the center 1/3, if it is at least 256px in one dimension, and see if a higher score can be
+obtained. If it can, use that offset." and then "Just take a 256px window from the center if it will fit."
+When the tissue warped between two captures (the stage returning to overlaps already exposed to the beam),
+the centre of the overlap lines up while its ends are off in opposite directions, and the whole overlap's
+best match is pulled toward one end (Dominic 2616562 13-258: whole (-152, 3502), centre third (-84, 3491),
+James's placement (-85, 3490)). The score is r, not the weight atanh(r) * sqrt(n), which grows with area and
+so would almost never favour the window."""
+
 WARP_MIN_END_SHIFT_PX = 40.0
 """A pair is warped only when its two end thirds, after the section's typical pattern is removed, differ by
 more than this (full-res px) and point in opposite directions from the centre third. The pattern removed is
@@ -66,23 +78,21 @@ within 26 px of the centre third."""
 
 WARP_MAX_END_SHIFT_PX = 1000.0
 """Ends further apart than this (full-res px) are a false match of an end third, not warping: the pair is
-not reported, but it is still placed by its centre third. Real warping on Dominic 2616562-68 (1.7.55,
+not reported. Real warping on Dominic 2616562-68 (1.7.55,
 2026-12-11) gave 41-163 px across 90 pairs; the two pairs above it, 2245 and 2819 px on 2616567, had end
 thirds matching a straight dark line through the overlap (a tile-edge or fold artifact) with flat peaks
-(ratios 1.01-1.09). 1.7.58-1.7.60 also gave such pairs their whole-overlap offset: 2616567 then lost all 3
-group joins and its flagged seams rose from 28 to 43, so the centre third was the better placement."""
+(ratios 1.01-1.09)."""
 
 WARP_MIN_CENTRE_SHIFT_PX = 32.0
-"""A warped pair is placed by its centre third only when the whole overlap's match lies more than this
-(full-res px) from the centre third's; otherwise the offset would not change and nothing is reported. On
+"""A pair is reported warped only when the whole overlap's match lies more than this (full-res px) from the
+centre third's. On
 RC1 0004 (and RPC3 0400) no pair passes both tests, so they translate byte-identically. On Dominic 2616562
 22 of 23 join pairs' whole match lay 34-97 px from the centre (9-254: 4) (13-258: 77; James placed it at (-85, 3490),
 the centre third measured (-81, 3491), the whole overlap (-157, 3504))."""
 
 THIRDS_DOWNSAMPLE = 2
-"""Every pair's three thirds are measured on its band-passed overlap block-averaged by this factor (at ds4,
-ds8): they only decide whether the pair is warped, and a warped pair's centre third is measured again at
-full resolution. Full-resolution thirds for every pair took Dominic 2616562 (482 tiles) from 214 s to
+"""The warp spot check (find_warped_pairs) measures a pair's three thirds on its band-passed overlap
+block-averaged by this factor (at ds4, ds8). Full-resolution thirds for every pair took Dominic 2616562 (482 tiles) from 214 s to
 373 s; at ds8 it took 229-231 s."""
 
 _MIN_WARP_REFERENCE_PAIRS = 8
@@ -336,8 +346,6 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
     stage_reported_overlaps = None
     relaxed_layout = None
     ncc_by_pair: dict[tuple[int, int], float] = {}  # latest masked NCC per pair, across passes
-    thirds_by_pair: dict[tuple[int, int], OverlapThirds] = {}  # latest thirds measurement per pair
-    warped_by_pair: dict[tuple[int, int], WarpedPair] = {}  # pairs whose latest measurement found warping
     stage_merge_keys: list[tuple[int, int]] = []  # the stage offsets that joined components on the last pass
 
     while iPass >= 0:
@@ -372,8 +380,6 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         if translated_layout is not None:
             for ID in removed_overlap_IDs:
                 translated_layout.RemoveOverlap(ID)  # type: ignore[arg-type]
-                thirds_by_pair.pop(ID, None)  # type: ignore[call-overload]
-                warped_by_pair.pop(ID, None)  # type: ignore[call-overload]
             # for ID in nonoverlapping_tile_IDs:
             #    if translated_layout.nodes[ID].ConnectedIDs.shape[0] != 0:
             #        raise NornirUserException("Non-overlapping node should not have overlaps")
@@ -409,9 +415,7 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
                                              use_feature_score=config.use_feature_score,
                                              mask_extrema=config.mask_extrema,
                                              failed_pairs=failed_pairs,
-                                             ncc_by_pair=ncc_by_pair,
-                                             thirds_by_pair=thirds_by_pair,
-                                             warped_by_pair=warped_by_pair)
+                                             ncc_by_pair=ncc_by_pair)
 
         scaled_translated_layout = translated_layout.copy()
         # nornir_imageregistration.layout.SetUniformOffsetWeights(scaled_translated_layout)
@@ -509,7 +513,6 @@ def TranslateTiles2(tileset: nornir_imageregistration.mosaic_tileset.MosaicTiles
         report.failed_pairs = [FailedPair(A=int(a), B=int(b), reason=reason)
                                for (a, b), reason in sorted(failed_pairs.items()) if (a, b) not in no_overlap_pairs]
         report.set_known_offsets(known_offsets, skipped_known_offsets)
-        report.set_warped_pairs(warped_by_pair.values())
         report.graph = _final_graph(relaxed_layout, report.groups, known_offsets, ncc_by_pair,
                                     stage_merge_keys, stage_reported_overlaps or {})
 
@@ -926,7 +929,7 @@ def _warp_reference(thirds: Iterable[OverlapThirds], match_threshold: float) -> 
 def centre_third_warp_px(thirds: OverlapThirds, whole: nornir_imageregistration.AlignmentRecord,
                          image_to_source_space_scale: float, match_threshold: float,
                          reference: WarpReference | None = None) -> float | None:
-    """How far apart a pair's end thirds are (full-res px) when translate should place it by its centre third, else None.
+    """How far apart a pair's end thirds are (full-res px) when its overlap looks warped, else None.
 
     All three thirds must match (_third_is_match). After removing the section's typical pattern
     (*reference*, _warp_reference), the two end thirds must be displaced from the centre third in opposite
@@ -949,8 +952,8 @@ def centre_third_warp_px(thirds: OverlapThirds, whole: nornir_imageregistration.
 def overlap_is_warped(thirds: OverlapThirds, whole: nornir_imageregistration.AlignmentRecord,
                       image_to_source_space_scale: float, match_threshold: float,
                       reference: WarpReference | None = None) -> bool:
-    """True when the tissue in a pair's overlap is warped: placed by its centre third (centre_third_warp_px)
-    with ends at most WARP_MAX_END_SHIFT_PX apart."""
+    """True when the tissue in a pair's overlap is warped (centre_third_warp_px) with ends at most
+    WARP_MAX_END_SHIFT_PX apart."""
     warp_px = centre_third_warp_px(thirds, whole, image_to_source_space_scale, match_threshold, reference)
     return warp_px is not None and warp_px <= WARP_MAX_END_SHIFT_PX
 
@@ -999,64 +1002,45 @@ def _warped_pair(tile_overlap: TileOverlap, thirds: OverlapThirds, whole: nornir
                       first_ncc=ncc(thirds.first), last_ncc=ncc(thirds.last))
 
 
-def _use_centre_third_of_warped_pairs(
-        measured: list[tuple[TileOverlap, nornir_imageregistration.AlignmentRecord]], pool: Any,
-        excess_scalar: float, mask_extrema: bool, downsample: float, match_threshold: float,
-        thirds_by_pair: dict[tuple[int, int], OverlapThirds],
-        warped_by_pair: dict[tuple[int, int], WarpedPair] | None,
-) -> list[tuple[TileOverlap, nornir_imageregistration.AlignmentRecord]]:
-    """Replace each warped pair's whole-overlap offset by its centre third's, measured at full resolution.
+def find_warped_pairs(tile_overlaps: Sequence[TileOverlap], excess_scalar: float, downsample: float,
+                      mask_extrema: bool = True) -> tuple[list[WarpedPair], int]:
+    """The pairs among *tile_overlaps* whose overlap shows the tissue warped between the two captures.
 
-    When the tissue warped between the two captures, the centre of the overlap lines up while its ends are
-    off in opposite directions, and the whole overlap's best match is pulled toward one end (Dominic
-    2616562 13-258: whole (-152, 3502), centre third (-84, 3491), James's placement (-85, 3490)). James:
-    "registering the center 1/3 subset of the overlap is going to produce better results for translates
-    offset grid tension relaxation step". Warped pairs are recorded in *warped_by_pair*; the match test that
-    follows judges them by the centre third's NCC, while *ncc_by_pair* (the section median) keeps the
-    whole overlap's, so the cut every other pair faces does not move. Only warped pairs are measured again.
+    For the warp spot check (warp_check), not translate. Each pair is measured on its whole overlap, its
+    three thirds along the long axis (THIRDS_DOWNSAMPLE) and its centre third at the images' resolution.
+    A pair is warped by overlap_is_warped: the centre lines up while the end thirds are off in opposite
+    directions, after removing the typical end pattern (lens distortion) of the pairs measured here
+    (_warp_reference), with the NCC cut taken from their median as translate takes it (MATCH_NCC_RATIO).
+
+    :param downsample: Full-res px per image px of the tiles.
+    :return: The warped pairs, and how many pairs could be measured.
     """
-    reference = _warp_reference(thirds_by_pair.values(), match_threshold)
-    tasks = {}
-    reported: set[tuple[int, int]] = set()
-    for tile_overlap, offset in measured:
-        thirds = getattr(offset, 'overlap_thirds', None)
-        warp_px = None if thirds is None else centre_third_warp_px(thirds, offset, downsample, match_threshold,
-                                                                   reference)
-        if warp_px is not None:
-            if warp_px <= WARP_MAX_END_SHIFT_PX:
-                reported.add(tile_overlap.ID)
-            elif warped_by_pair is not None:
-                warped_by_pair.pop(tile_overlap.ID, None)
-            tasks[tile_overlap.ID] = pool.add_task(
-                f"Centre third {tile_overlap.ID[0]} -> {tile_overlap.ID[1]}", __tile_offset_remote,
-                tile_overlap.A.ImagePath, tile_overlap.B.ImagePath, tile_overlap.scaled_overlapping_source_rect_A,
-                tile_overlap.scaled_overlapping_source_rect_B, tile_overlap.scaled_offset, excess_scalar,
-                mask_extrema=mask_extrema, centre_third=True)
-        elif warped_by_pair is not None:
-            warped_by_pair.pop(tile_overlap.ID, None)
-    if not tasks:
-        return measured
-
-    result = []
-    for tile_overlap, offset in measured:
-        task = tasks.get(tile_overlap.ID)
-        if task is not None:
-            try:
-                centre = task.wait_return()
-            except (FloatingPointError, ValueError):
-                centre = None
-            if centre is not None and centre.weight > 0:
-                if warped_by_pair is not None and tile_overlap.ID in reported:
-                    warped_by_pair[tile_overlap.ID] = _warped_pair(tile_overlap, offset.overlap_thirds,  # type: ignore[attr-defined]
-                                                                   offset, centre, downsample, reference)
-                offset = centre
-            elif warped_by_pair is not None:
-                warped_by_pair.pop(tile_overlap.ID, None)
-        result.append((tile_overlap, offset))
-    print(f"{len(tasks)} pair(s) placed by the centre third of the overlap (centre aligned, ends offset in opposite "
-          f"directions); {len(reported)} of them show tissue warping, the rest have ends over "
-          f"{WARP_MAX_END_SHIFT_PX:.0f} px apart (a false end match)")
-    return result
+    pool = nornir_pools.GetGlobalMultithreadingPool() if len(tile_overlaps) > 1 else nornir_pools.GetGlobalSerialPool()
+    tasks = [(tile_overlap, pool.add_task(
+        f"Warp check {tile_overlap.ID[0]} -> {tile_overlap.ID[1]}", __tile_offset_remote,
+        tile_overlap.A.ImagePath, tile_overlap.B.ImagePath, tile_overlap.scaled_overlapping_source_rect_A,
+        tile_overlap.scaled_overlapping_source_rect_B, tile_overlap.scaled_offset, excess_scalar,
+        mask_extrema=mask_extrema, measure_thirds=True)) for tile_overlap in tile_overlaps]
+    measured: list[tuple[TileOverlap, nornir_imageregistration.AlignmentRecord, OverlapThirds]] = []
+    for tile_overlap, task in tasks:
+        try:
+            record = task.wait_return()
+        except (FloatingPointError, ValueError):
+            continue
+        thirds = getattr(record, 'overlap_thirds', None)
+        if record.weight > 0 and np.isfinite(float(getattr(record, 'masked_ncc', float('nan')))) and thirds is not None:
+            measured.append((tile_overlap, record, thirds))
+    if not measured:
+        return [], 0
+    match_threshold = MATCH_NCC_RATIO * float(np.median([float(r.masked_ncc) for _, r, _ in measured]))  # type: ignore[attr-defined]
+    reference = _warp_reference((t for _, _, t in measured), match_threshold)
+    warped = []
+    for tile_overlap, record, thirds in measured:
+        centre_record = getattr(record, 'centre_record', None)
+        if centre_record is None or not overlap_is_warped(thirds, record, downsample, match_threshold, reference):
+            continue
+        warped.append(_warped_pair(tile_overlap, thirds, record, centre_record, downsample, reference))
+    return warped, len(measured)
 
 
 def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverlap],
@@ -1066,9 +1050,7 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
                      use_feature_score: bool = False,
                      mask_extrema: bool = True,
                      failed_pairs: dict[tuple[int, int], str] | None = None,
-                     ncc_by_pair: dict[tuple[int, int], float] | None = None,
-                     thirds_by_pair: dict[tuple[int, int], OverlapThirds] | None = None,
-                     warped_by_pair: dict[tuple[int, int], WarpedPair] | None = None):
+                     ncc_by_pair: dict[tuple[int, int], float] | None = None):
     """Populates the OffsetToTile dictionary for tiles
     :param tile_overlaps: List of all tile overlaps or dictionary whose values are tile overlaps
     :param image_to_source_space_scale: downsample level if known.  None causes it to be calculated.
@@ -1082,12 +1064,8 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
         (the median stands for what a true match looks like on this section), or its peak ratio is at least
         ``MATCH_CLEAN_PEAK_RATIO``. Pass the same dict on every
         pass, so a later pass that re-measures only a few pairs is judged against the whole section.
-    :param thirds_by_pair: The latest thirds measurement of every pair measured so far (updated here), from
-        which the section's typical end-third pattern is taken (_warp_reference). Pass the same dict on
-        every pass, as ncc_by_pair.
-    :param warped_by_pair: If given, holds every pair whose last measurement found the tissue warped
-        (overlap_is_warped), keyed by pair ID. Such a pair's offset, weight and NCC come from the centre
-        third of its overlap whether or not this is given. A pair measured unwarped is removed.
+        It holds the whole overlap's NCC even for a pair placed by its centre window (CENTRE_WINDOW_PX),
+        so the cut every pair faces does not move; the pair itself is judged by the NCC of the offset used.
     :return: A layout object describing the optimal adjustment for each tile to align with each neighboring tile
     """
 
@@ -1150,8 +1128,6 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
 
     if ncc_by_pair is None:
         ncc_by_pair = {}
-    if thirds_by_pair is None:
-        thirds_by_pair = {}
     measured: list[tuple[TileOverlap, nornir_imageregistration.AlignmentRecord]] = []
     for t in tasks:
         tile_overlap = t.tile_overlap
@@ -1189,13 +1165,8 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
                 failed_pairs[tile_overlap.ID] = f"ValueError: {e}"
 
         if offset is not None:
-            thirds = getattr(offset, 'overlap_thirds', None)
-            if thirds is not None:
-                thirds_by_pair[tile_overlap.ID] = thirds
-            else:
-                thirds_by_pair.pop(tile_overlap.ID, None)
             measured.append((tile_overlap, offset))
-            ncc = float(getattr(offset, 'masked_ncc', float('nan')))
+            ncc = float(getattr(offset, 'whole_ncc', getattr(offset, 'masked_ncc', float('nan'))))
             if np.isfinite(ncc):
                 ncc_by_pair[tile_overlap.ID] = ncc
             else:
@@ -1213,8 +1184,10 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
     # (MATCH_CLEAN_PEAK_RATIO) is kept: low NCC there means little shared texture, not a wrong shift.
     finite_ncc = [v for v in ncc_by_pair.values() if np.isfinite(v)]
     match_threshold = MATCH_NCC_RATIO * float(np.median(finite_ncc)) if finite_ncc else 0.0
-    measured = _use_centre_third_of_warped_pairs(measured, pool, excess_scalar, mask_extrema, downsample,
-                                                 match_threshold, thirds_by_pair, warped_by_pair)
+    centre_window_count = sum(1 for _, offset in measured if getattr(offset, 'centre_window', False))
+    if centre_window_count:
+        print(f"{centre_window_count} of {len(measured)} pair(s) scored a higher NCC on the centre window of their "
+              f"overlap than on the whole overlap")
     kept_on_clean_peak = 0
     def _unlink(tile_overlap: TileOverlap) -> None:
         """Drop the pair's spring from an earlier pass, if it has one (a new pair has none yet)."""
@@ -1222,7 +1195,17 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
         if layout.Contains(a_id) and layout.nodes[a_id].ContainsOffset(b_id):
             layout.RemoveOverlap((a_id, b_id))
 
+    def _is_match(record: nornir_imageregistration.AlignmentRecord) -> bool:
+        r = float(getattr(record, 'masked_ncc', float('nan')))
+        ratio = float(record.peak_ratio) if record.peak_ratio is not None else float('nan')
+        return record.weight > 0 and np.isfinite(r) and (r >= match_threshold or ratio >= MATCH_CLEAN_PEAK_RATIO)
+
     for tile_overlap, offset in measured:
+        # The centre window won on r, but its smaller area can flatten the peak: a pair the whole overlap keeps
+        # (often by its clean peak, MATCH_CLEAN_PEAK_RATIO) is not dropped for having tried the window.
+        whole_record = getattr(offset, 'whole_record', None)
+        if whole_record is not None and not _is_match(offset) and _is_match(whole_record):
+            offset = whole_record
         ncc = float(getattr(offset, 'masked_ncc', float('nan')))
         if offset.weight <= 0 or not np.isfinite(ncc):
             _unlink(tile_overlap)
@@ -1279,7 +1262,7 @@ def _FindTileOffsets(tile_overlaps: dict[Any, TileOverlap] | Sequence[TileOverla
 
     pool.wait_completion()
 
-    print(("Total offset calculations: " + str(CalculationCount)))
+    print("Total offset calculations: " + str(CalculationCount))
     if kept_on_clean_peak:
         print(f"Kept {kept_on_clean_peak} pair(s) below the NCC cut ({match_threshold:.3f}) on a clean peak "
               f"(peak ratio >= {MATCH_CLEAN_PEAK_RATIO:g})")
@@ -1291,7 +1274,7 @@ def __get_overlapping_image(imageparam,
                             overlapping_rect: nornir_imageregistration.Rectangle | nornir_imageregistration.type_info.RectLike,
                             excess_scalar: float,
                             mask_extrema: bool = False,
-                            cval: float | None | str | int = None,
+                            cval: float | None | str = None,
                             dtype: np.typing.DTypeLike | None = None):
     """
     Crop the tile's image so it contains the specified rectangle
@@ -1409,7 +1392,7 @@ def __tile_offset_remote(A_Filename: str, B_Filename: str,
                          scaled_overlapping_source_rect_B,
                          OffsetAdjustment, excess_scalar,
                          mask_extrema: bool = True,
-                         centre_third: bool = False) -> nornir_imageregistration.AlignmentRecord:
+                         measure_thirds: bool = False) -> nornir_imageregistration.AlignmentRecord:
     """Offset between two tiles by band-pass + masked NCC over their overlapping regions.
 
     :param A_Filename: Path to tile A
@@ -1419,12 +1402,15 @@ def __tile_offset_remote(A_Filename: str, B_Filename: str,
     :param OffsetAdjustment: scaled_offset to account for the (center) position of tile B relative to tile A.  If the overlapping rectangles are perfectly aligned the reported offset would be (0,0).  OffsetAdjustment would be added to that (0,0) result to ensure Tile B remained in the same position.
     :param float excess_scalar: How much additional area should we pad the overlapping rectangles with.
     :param mask_extrema: If true, large regions of continuous extrema take no part in the correlation
-    :param centre_third: Measure only the centre third of A's overlap along its long axis, at full
-        resolution (_FindTileOffsets does this for a pair it found warped).
+    :param measure_thirds: For the warp spot check (warp_check): return the whole overlap's record with
+        ``overlap_thirds`` (_measure_overlap_thirds) and ``centre_record``, the centre third measured at
+        the images' resolution, attached, and no centre window.
     :return: The record's peak is B's offset from A; ``weight`` is the significance ``atanh(r) * sqrt(n)``
         of the masked NCC peak (0 when no shift has enough valid overlap or either region is flat), and
-        ``masked_ncc`` holds the peak NCC r (NaN when there is none). Unless *centre_third*,
-        ``overlap_thirds`` holds the thirds of the overlap (_measure_overlap_thirds).
+        ``masked_ncc`` holds the peak NCC r (NaN when there is none). Unless *measure_thirds*: when A's
+        overlap is at least CENTRE_WINDOW_PX long, the CENTRE_WINDOW_PX window at its centre is measured
+        too, and its record is returned instead (``centre_window`` True, ``whole_record`` the whole
+        overlap's) if its NCC r is higher; ``whole_ncc`` holds the whole overlap's r either way.
 
     Masked registration stage 5: the regions used to be noise-filled outside the tile and over extrema,
     phase-correlated, and weighted by peak/mean times the valid fraction. On RC1 section 4 that gave
@@ -1452,11 +1438,6 @@ def __tile_offset_remote(A_Filename: str, B_Filename: str,
     g, g_valid = masked.masked_bandpass(side_b.image, side_b.valid, *sigmas)
     to_window = (side_a.centre_shift, side_b.centre_shift, OffsetAdjustment)
     long_axis = 0 if scaled_overlapping_source_rect_A.Height >= scaled_overlapping_source_rect_A.Width else 1  # type: ignore[union-attr]
-    if centre_third:
-        centre = _measure_overlap_parts(f, f_valid, g, g_valid, long_axis, (1,), min_overlap * rect_area,
-                                        to_window, 1)[0]
-        return centre if centre is not None else _unmeasured_record(OffsetAdjustment)
-
     ncc, overlap = masked.masked_ncc_surface(f, f_valid, g, g_valid, min_overlap_fraction)
     result = masked.offset_at_maximum(ncc, overlap, side_a.image.shape, side_b.image.shape)
     del ncc, overlap
@@ -1464,8 +1445,24 @@ def __tile_offset_remote(A_Filename: str, B_Filename: str,
         return _unmeasured_record(OffsetAdjustment)
 
     record = _offset_record(result, to_window)
-    record.overlap_thirds = _measure_overlap_thirds(  # type: ignore[attr-defined]
-        f, f_valid, g, g_valid, long_axis, min_overlap * rect_area, to_window)
+    record.whole_ncc = record.masked_ncc  # type: ignore[attr-defined]
+    length = int(f.shape[long_axis])
+    if measure_thirds:
+        record.overlap_thirds = _measure_overlap_thirds(  # type: ignore[attr-defined]
+            f, f_valid, g, g_valid, long_axis, min_overlap * rect_area, to_window)
+        record.centre_record = _measure_overlap_parts(  # type: ignore[attr-defined]
+            f, f_valid, g, g_valid, long_axis, [_third_bounds(length)[1]], min_overlap * rect_area / 3.0,
+            to_window, 1)[0]
+        return record
+    if length >= CENTRE_WINDOW_PX:
+        lo = (length - CENTRE_WINDOW_PX) // 2
+        centre = _measure_overlap_parts(f, f_valid, g, g_valid, long_axis, [(lo, lo + CENTRE_WINDOW_PX)],
+                                        min_overlap * rect_area * CENTRE_WINDOW_PX / length, to_window, 1)[0]
+        if centre is not None and float(centre.masked_ncc) > float(record.masked_ncc):  # type: ignore[attr-defined]
+            centre.whole_ncc = record.masked_ncc  # type: ignore[attr-defined]
+            centre.whole_record = record  # type: ignore[attr-defined]
+            centre.centre_window = True  # type: ignore[attr-defined]
+            return centre
     return record
 
 
@@ -1510,29 +1507,32 @@ def _block_reduce(image: NDArray, valid: NDArray[np.bool_], factor: int) -> tupl
 
 
 def _measure_overlap_parts(f: NDArray, f_valid: NDArray[np.bool_], g: NDArray, g_valid: NDArray[np.bool_],
-                           axis: int, which: Sequence[int], min_overlap_area: float,
+                           axis: int, parts: Sequence[tuple[int, int]] | None, min_overlap_area: float,
                            to_window: tuple[NDArray[np.floating], NDArray[np.floating], Any],
                            factor: int) -> list[nornir_imageregistration.AlignmentRecord | None]:
-    """Offsets of thirds of A's band-passed overlap region (indices *which* of first, centre, last) against B's region.
+    """Offsets of parts of A's band-passed overlap region against B's region.
 
-    The thirds split A's region along *axis*; B's region is searched whole, so a third finds its match
-    anywhere B's region covers. Both regions are first block-averaged by *factor* (1: full resolution).
-    Each shift must overlap at least *min_overlap_area* / 3 valid pixels (image px), the whole-region rule
-    scaled to a third. Records are as translate keeps them (_offset_record), in image px; None for a third
-    with no valid shift.
+    *parts* are [lo, hi) bands of A's region along *axis*, in px of the region after block-averaging; None
+    means its first, centre and last third. B's region is searched whole, so a part finds its match anywhere
+    B's region covers. Both regions are first block-averaged by *factor* (1: full resolution). Each shift
+    must overlap at least *min_overlap_area* valid pixels (unreduced image px) for a window or a third of it
+    for a third: the caller scales the whole-region rule to its part. Records are as translate keeps them
+    (_offset_record), in image px; None for a part with no valid shift.
     """
     shift_a = shift_b = np.zeros(2, dtype=np.float64)
     if factor > 1:
         f, f_valid, shift_a = _block_reduce(f, f_valid, factor)
         g, g_valid, shift_b = _block_reduce(g, g_valid, factor)
-    parts = [_third_bounds(int(f.shape[axis]))[i] for i in which]
+    if parts is None:
+        parts = _third_bounds(int(f.shape[axis]))
+        min_overlap_area /= 3.0
     valid_b = int(g_valid.sum())
     fractions = []
     for lo, hi in parts:
         index = [slice(None), slice(None)]
         index[axis] = slice(lo, hi)
         valid = min(int(f_valid[tuple(index)].sum()), valid_b)
-        fractions.append(min(1.0, min_overlap_area / (3.0 * factor * factor) / valid) if valid > 0 else 1.0)
+        fractions.append(min(1.0, min_overlap_area / (factor * factor) / valid) if valid > 0 else 1.0)
     results = nornir_imageregistration.masked_correlation.masked_find_part_offsets_at_maximum(
         f, f_valid, g, g_valid, parts, axis, fractions)
     records: list[nornir_imageregistration.AlignmentRecord | None] = []
@@ -1559,7 +1559,7 @@ def _measure_overlap_thirds(f: NDArray, f_valid: NDArray[np.bool_], g: NDArray, 
     """
     if int(f.shape[axis]) < 3 * _MIN_THIRD_LENGTH * THIRDS_DOWNSAMPLE:
         return None
-    records = _measure_overlap_parts(f, f_valid, g, g_valid, axis, (0, 1, 2), min_overlap_area, to_window,
+    records = _measure_overlap_parts(f, f_valid, g, g_valid, axis, None, min_overlap_area, to_window,
                                      THIRDS_DOWNSAMPLE)
     return OverlapThirds(axis, records[0], records[1], records[2])
 

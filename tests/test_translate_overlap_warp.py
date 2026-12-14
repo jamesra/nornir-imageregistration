@@ -1,11 +1,11 @@
-"""Translate measures each pair on thirds of its overlap and reports tissue warped between captures.
+"""The warp spot check finds tissue warped between captures; translate tries each overlap's centre window.
 
 Dominic 2616562 (Canto-Soler retina organoid, SerialEM, two capture halves ~82 min apart, 2026-12-11):
 across the join between the halves, tiles 13 and 258 line up in the centre of their overlap while the
 top and bottom are off in opposite directions. James: "extreme tissue warping between captures ... usually
-an indication the tissue is undercooked", and "registering the center 1/3 subset of the overlap is going to
-produce better results". His placement is (-85, 3490) full-res; the whole overlap's best match was
-(-157, 3499).
+an indication the tissue is undercooked". His placement is (-85, 3490) full-res; the whole overlap's best
+match was (-157, 3499). Translate measures a CENTRE_WINDOW_PX window at the centre of every overlap and keeps
+it when its NCC is higher; the warp test is a separate spot check (warp_check).
 
 The synthetic pairs here are two tiles side by side whose shared strip is tall. Tile B sees the tissue
 displaced along the strip's short axis by an amount that varies along its length: 0 in the centre third,
@@ -20,13 +20,14 @@ import os
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 from typing import Any
 
 import nornir_imageregistration
 import numpy as np
 import scipy.ndimage
-from nornir_imageregistration import arrange_mosaic, masked_correlation
-from nornir_imageregistration.translate_report import TranslateReport, WarpedPair
+from nornir_imageregistration import arrange_mosaic, masked_correlation, warp_check
+from nornir_imageregistration.translate_report import WarpedPair
 from PIL import Image
 
 _TILE = 768  # image px
@@ -89,16 +90,16 @@ class _Pair(unittest.TestCase):
                                                               image_to_source_space_scale=_SCALE)
 
     def measure(self) -> tuple[nornir_imageregistration.layout.Layout, dict, dict]:
-        """_FindTileOffsets on the pair; returns the layout, failed pairs and warped pairs."""
+        """_FindTileOffsets on the pair, and the warp spot check; returns the layout, failed pairs and warped pairs."""
         overlaps = list(nornir_imageregistration.tile_overlap.IterateTileOverlaps(
             self.tileset(), image_to_source_space_scale=_SCALE, min_overlap=0.05))
         self.assertEqual(1, len(overlaps))
         failed: dict = {}
-        warped: dict = {}
         layout = arrange_mosaic._FindTileOffsets(overlaps, excess_scalar=1.0, image_to_source_space_scale=_SCALE,
-                                                failed_pairs=failed, ncc_by_pair={}, thirds_by_pair={},
-                                                warped_by_pair=warped)
-        return layout, failed, warped
+                                                failed_pairs=failed, ncc_by_pair={})
+        warped, measured = arrange_mosaic.find_warped_pairs(overlaps, excess_scalar=1.0, downsample=_SCALE)
+        self.assertEqual(1, measured)
+        return layout, failed, {(w.A, w.B): w for w in warped}
 
     @staticmethod
     def offset_x(layout: nornir_imageregistration.layout.Layout) -> np.ndarray:
@@ -127,12 +128,12 @@ class TestPartOffsetsMatchTheWhole(unittest.TestCase):
             self.assertGreater(part.ncc, 0.95)
 
 
-class TestWarpedPairUsesTheCentreThird(_Pair):
+class TestWarpedPair(_Pair):
     """13-258-like: the ends are off in opposite directions and the clearer top third pulls the whole match."""
     first, last = 10.0, -10.0  # image px: the ends 80 full-res px apart, in opposite directions
     noise, clear_third = 1.0, 0
 
-    def test_the_warp_is_detected_and_the_offset_comes_from_the_centre(self) -> None:
+    def test_the_spot_check_finds_the_warp_and_translate_uses_the_centre_window(self) -> None:
         layout, failed, warped = self.measure()
         self.assertEqual({}, failed)
         self.assertEqual([(0, 1)], list(warped))
@@ -201,8 +202,7 @@ class TestOverlapIsWarpedRule(unittest.TestCase):
         # Ends further apart than any real warp: an end third matched an artifact (Dominic 2616567, 2819 px).
         huge = arrange_mosaic.WARP_MAX_END_SHIFT_PX / _SCALE * 0.6
         self.assertFalse(self.warped(self.thirds((0, -huge), (0, huge))))
-        # ...but it is still placed by its centre third: keeping the whole overlap's offset cost 2616567 all 3
-        # group joins on 1.7.58-1.7.60.
+        # ...though centre_third_warp_px, which has no upper limit, still measures it.
         huge_thirds = self.thirds((0, -huge), (0, huge))
         assert huge_thirds.centre is not None
         whole = nornir_imageregistration.AlignmentRecord(
@@ -216,7 +216,7 @@ class TestOverlapIsWarpedRule(unittest.TestCase):
         # A third below the NCC cut is no evidence, even with a clean peak (RC1 0004: false far matches).
         for ncc in ((0.1, 0.5, 0.5), (0.5, 0.1, 0.5), (0.5, 0.5, 0.1)):
             self.assertFalse(self.warped(self.thirds((0, -far), (0, far), ncc=ncc, ratios=(9.0, 9.0, 9.0))))
-        # The whole overlap's match at the centre: the offset would not change, and nothing is reported.
+        # The whole overlap's match at the centre: nothing is reported.
         thirds = self.thirds((0, -far), (0, far))
         assert thirds.centre is not None
         self.assertFalse(self.warped(thirds, whole=thirds.centre))
@@ -250,19 +250,67 @@ def _warped(a: int, b: int, end_shift: float, centre=(0.0, 2560.0)) -> WarpedPai
                       first_peak_ratio=2.0, last_peak_ratio=2.0, centre_ncc=0.5, first_ncc=0.3, last_ncc=0.3)
 
 
+class TestCentreWindow(_Pair):
+    """Translate keeps the centre window's offset only when its NCC beats the whole overlap's."""
+    first, last = 10.0, -10.0
+    noise, clear_third = 1.0, 1  # the centre is the clearest third, so the window scores higher
+
+    def test_the_centre_window_is_used_when_it_scores_higher(self) -> None:
+        overlaps = list(nornir_imageregistration.tile_overlap.IterateTileOverlaps(
+            self.tileset(), image_to_source_space_scale=_SCALE, min_overlap=0.05))
+        o = overlaps[0]
+        record = arrange_mosaic.__dict__['__tile_offset_remote'](
+            o.A.ImagePath, o.B.ImagePath, o.scaled_overlapping_source_rect_A, o.scaled_overlapping_source_rect_B,
+            o.scaled_offset, 1.0)
+        self.assertTrue(getattr(record, 'centre_window', False))
+        self.assertGreater(record.masked_ncc, record.whole_ncc)
+        np.testing.assert_allclose(record.peak, (0.0, _STEP), atol=1.0)
+
+    def test_a_short_overlap_has_no_window(self) -> None:
+        with unittest.mock.patch.object(arrange_mosaic, 'CENTRE_WINDOW_PX', _TILE + 1):
+            overlaps = list(nornir_imageregistration.tile_overlap.IterateTileOverlaps(
+                self.tileset(), image_to_source_space_scale=_SCALE, min_overlap=0.05))
+            o = overlaps[0]
+            record = arrange_mosaic.__dict__['__tile_offset_remote'](
+                o.A.ImagePath, o.B.ImagePath, o.scaled_overlapping_source_rect_A, o.scaled_overlapping_source_rect_B,
+                o.scaled_offset, 1.0)
+        self.assertFalse(getattr(record, 'centre_window', False))
+        self.assertEqual(record.masked_ncc, record.whole_ncc)
+
+
+class _Overlap:
+    def __init__(self, a: int, b: int) -> None:
+        self.A, self.B = unittest.mock.Mock(ID=a), unittest.mock.Mock(ID=b)
+        self.ID = (a, b)
+
+
+class TestSelectPairs(unittest.TestCase):
+    def test_the_return_seam_and_a_sample_of_the_rest(self) -> None:
+        # 100 tiles in rows of 10 (neighbours differ by 1 or 10); 5 return-seam pairs about half the capture apart.
+        overlaps = [_Overlap(i, i + 1) for i in range(99)] + [_Overlap(i, i + 10) for i in range(90)]
+        overlaps += [_Overlap(i, i + 50) for i in range(5)]
+        settings = warp_check.WarpCheckSettings(sample_fraction=0.05, min_sample_pairs=4)
+        seam, sampled = warp_check.select_pairs(overlaps, 100, settings)
+        self.assertEqual([(i, i + 50) for i in range(5)], [o.ID for o in seam])
+        self.assertEqual(round(0.05 * 189), len(sampled))
+        self.assertFalse({o.ID for o in seam} & {o.ID for o in sampled})
+        self.assertEqual([o.ID for o in sampled], [o.ID for o in warp_check.select_pairs(overlaps, 100, settings)[1]])
+        settings.min_sample_pairs = 32
+        self.assertEqual(32, len(warp_check.select_pairs(overlaps, 100, settings)[1]))
+
+
 class TestReportWarpFields(_Pair):
     first, last = 10.0, -10.0
 
     def test_warning_order_and_json(self) -> None:
-        report = TranslateReport()
+        report = warp_check.WarpCheckReport(measured_pairs=12)
         report.set_warped_pairs([_warped(2, 3, 50.0), _warped(0, 1, 90.0)])
         self.assertEqual([(0, 1), (2, 3)], [(w.A, w.B) for w in report.warped_pairs])
         self.assertEqual(1, len(report.capture_warnings))
-        self.assertIn('2 overlap(s) show tissue warping', report.capture_warnings[0])
+        self.assertIn('2 of 12 checked overlap(s) show tissue warping', report.capture_warnings[0])
         self.assertIn('undercooked', report.capture_warnings[0])
-        self.assertFalse(report.needs_review)
         data = report.to_dict()
-        self.assertEqual(4, data['version'])
+        self.assertEqual(warp_check.REPORT_VERSION, data['version'])
         self.assertEqual(90.0, data['warped_pairs'][0]['warp_px'])
         self.assertIsNone(data['warp_image'])
         report.set_warped_pairs([])
@@ -271,7 +319,7 @@ class TestReportWarpFields(_Pair):
     def test_the_overlay_is_written_and_a_stale_one_removed(self) -> None:
         tileset: Any = self.tileset()
         path = os.path.join(self.tmpdir, 'Translated_Prune_Warp.png')
-        report = TranslateReport()
+        report = warp_check.WarpCheckReport()
         report.set_warped_pairs([_warped(0, 1, 80.0, centre=(0.0, _STEP * _SCALE))])
         self.assertTrue(report.save_warp_image(path, tileset))
         self.assertEqual('Translated_Prune_Warp.png', report.warp_image)
