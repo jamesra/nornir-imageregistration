@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import unittest
+import unittest.mock
 
 import hypothesis
 import hypothesis.strategies as st
@@ -176,12 +177,15 @@ class TestIdoc690691NarrowRefineRecoversReference(
         for outer_seed in (0, 1, 42, 99):
             with self.subTest(outer_seed=outer_seed):
                 nornir_imageregistration.seed_random_data(outer_seed)
-                result = stos_brute.SliceToSliceRigidRegistrationWithPreprocessedImages(
-                    source_image_data=mapped,
-                    target_image_data=control,
-                    settings=settings,
-                    SingleThread=True,
-                )
+                # The log-polar refine itself; the brute-force pose check (q001990) is off here and covered by
+                # test_log_polar_angle.test_idoc_690_691_finds_the_verified_pose.
+                with unittest.mock.patch.object(stos_brute, 'LOGPOLAR_POSE_MIN_NCC', float('-inf')):
+                    result = stos_brute.SliceToSliceRigidRegistrationWithPreprocessedImages(
+                        source_image_data=mapped,
+                        target_image_data=control,
+                        settings=settings,
+                        SingleThread=True,
+                    )
                 diff = abs(_wrap_angle_diff(result.angle, reference_angle))
                 raw_diff = abs(_wrap_angle_diff(raw.angle, reference_angle))
                 self.assertLess(

@@ -163,6 +163,12 @@ _RADIAL_FFT_RADIUS_DIVISOR = 2
 LOGPOLAR_PIPELINE_MIN_OVERLAP = 0.75
 LOGPOLAR_PIPELINE_LARGEST_DIMENSION = 818
 
+#: A finished log-polar pose whose masked NCC r (band-passed images, masks applied) is below this is checked by a full
+#: brute-force angle sweep, and the better pose by masked significance is kept (James, q001990). RC2 IDoc test pairs,
+#: Blob ds16 with masks (2026-12-14): the right log-polar poses scored r 0.25-0.32, the wrong ones (696-695 at 174 deg
+#: flipped against a true -97 deg; 691-693 in one run) 0.08-0.09.
+LOGPOLAR_POSE_MIN_NCC = 0.15
+
 # Accept flipud only when final ScoreOneAngle weight beats upright by this factor.
 # Early LogPolar peak_strength can prefer a wrong flip (e.g. RPC3 770–769).
 _FLIP_FINAL_WEIGHT_MARGIN = 1.05
@@ -1166,8 +1172,10 @@ class _MaskedPoseScorer:
         if not np.isfinite(result.ncc):
             return nornir_imageregistration.AlignmentRecord((0.0, 0.0), 0.0, angle, peak_ratio=0.0)
         significance = math.atanh(min(max(result.ncc, -0.999999), 0.999999)) * math.sqrt(max(result.overlap, 0))
-        return nornir_imageregistration.AlignmentRecord(result.record.peak, significance, angle,
-                                                        peak_ratio=result.record.peak_ratio)
+        record = nornir_imageregistration.AlignmentRecord(result.record.peak, significance, angle,
+                                                          peak_ratio=result.record.peak_ratio)
+        record.masked_ncc = float(result.ncc)  # type: ignore[attr-defined]
+        return record
 
 
 _ROTATED_MASK_VALID_MIN = 0.99
@@ -1641,6 +1649,7 @@ def SliceToSliceRigidRegistrationWithPreprocessedImages(
         coarse_margins[False] = coarse_peaks.pop('last_margin')
 
     final_significance: dict[bool, float] = {}
+    final_ncc: dict[bool, float] = {}
 
     def _final_peak(candidate_source: NDArray[np.floating], flipped_ud: bool, angle: float,
                     source_scale: float, phase_peak: NDArray[np.floating]) -> NDArray[np.floating]:
@@ -1650,6 +1659,7 @@ def SliceToSliceRigidRegistrationWithPreprocessedImages(
         """
         record = _scorer(candidate_source, flipped_ud).score(angle, source_scale)
         final_significance[flipped_ud] = float(record.weight)
+        final_ncc[flipped_ud] = float(getattr(record, 'masked_ncc', float('nan')))
         if float(record.weight) <= 0.0:
             return phase_peak
         return np.asarray(record.peak, dtype=np.float64)
@@ -1754,6 +1764,41 @@ def SliceToSliceRigidRegistrationWithPreprocessedImages(
             flipped_ud=flipped_ud,
             scale=metadata_scale_iso * detected)
 
+    def _brute_force_rescue(logpolar_match: nornir_imageregistration.AlignmentRecord,
+                            logpolar_ncc: float) -> nornir_imageregistration.AlignmentRecord:
+        """The best of the log-polar pose and a full brute-force angle sweep (upright, and flipped when tested).
+
+        For a log-polar pose whose masked NCC is below :data:`LOGPOLAR_POSE_MIN_NCC`: a confident but wrong log-polar
+        angle never reaches the ambiguity fallback (RC2 test 696-695: 0.04 deg, angle peak ratio 2.23, true
+        rotation -97 deg; James, q001990). Poses are compared by masked significance, as upright vs flipped are.
+        """
+        logpolar_flipped = bool(logpolar_match.flippedud)
+        candidates = [(final_significance.get(logpolar_flipped, 0.0), logpolar_ncc, logpolar_match)]
+        for flipped_ud in ((False, True) if settings.try_flipped else (False,)):
+            candidate_source = upright_source
+            if flipped_ud:
+                candidate_source = cp.get_array_module(upright_source).flipud(upright_source)
+            seed, seed_scale = _find_best_angle_with_scale_search(
+                _RegistrationPair(candidate_source, target_image, source_stats, target_stats,
+                                  settings.min_overlap, scorer=_scorer(candidate_source, flipped_ud)),
+                angle_range=settings.angle_range,
+                metadata_applied=metadata_scale_iso,
+                scale_hint=resolved_scale_hint,
+                execution=execution,
+                force_search=force_scale_search,
+                coarse_peaks=coarse_peaks,
+            )
+            coarse_peaks.pop('last_margin', None)
+            brute = _finalize_bruteforce_candidate(candidate_source, seed, seed_scale, flipped_ud)
+            candidates.append((final_significance.get(flipped_ud, 0.0), final_ncc.get(flipped_ud, float('nan')),
+                               brute))
+        _, ncc, best = max(candidates, key=lambda c: c[0])
+        logging.getLogger(__name__).warning(
+            '%s: log-polar pose (%.2f deg) scored masked NCC r=%.3f, under %.2f; brute-force sweep chose %.2f deg%s, '
+            'r=%.3f', _pair_log_prefix(), float(logpolar_match.angle), logpolar_ncc, LOGPOLAR_POSE_MIN_NCC,
+            float(best.angle), ' flipped' if best.flippedud else '', ncc)
+        return best
+
     upright_source = source_image
     upright_seed = best_match
     upright_scale = float(detected_scale)
@@ -1802,6 +1847,13 @@ def SliceToSliceRigidRegistrationWithPreprocessedImages(
         # not by the phase weight, which moves with the noise fill (RC3 1231-1232, 1447-1446).
         if final_significance.get(True, 0.0) > final_significance.get(False, 0.0) * _FLIP_FINAL_WEIGHT_MARGIN:
             best_refined_match = flipped_final
+
+    if settings.method == nornir_imageregistration.settings.SliceToSliceMethod.LogPolar:
+        pose_ncc = final_ncc.get(bool(best_refined_match.flippedud), float('nan'))
+        logging.getLogger(__name__).info('%s: log-polar pose at %.2f deg, masked NCC r=%.3f',
+                                         _pair_log_prefix(), float(best_refined_match.angle), pose_ncc)
+        if not pose_ncc >= LOGPOLAR_POSE_MIN_NCC:
+            best_refined_match = _brute_force_rescue(best_refined_match, pose_ncc)
 
     is_flipped = bool(best_refined_match.flippedud)
     margin = coarse_margins.get(is_flipped)
