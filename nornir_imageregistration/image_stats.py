@@ -640,11 +640,6 @@ def Histogram(filenames: str | Sequence[str], Bpp: int | None = None, Scale: flo
     return HistogramComposite
 
 
-def __Get_Histogram_For_Image_From_ImageMagick(filename: str, Bpp: int | None = None, Scale: float | None = None):
-    Cmd = __CreateImageMagickCommandLineForHistogram(filename, Scale)  # type: ignore[arg-type]
-    raw_output = __HistogramFileImageMagick__(filename, ProcPool, Bpp, Scale)  # type: ignore[name-defined]
-
-
 def __HistogramFileSciPy__(filename: str,
                            Bpp: int | None = None,
                            NumSamples: int | None = None,
@@ -785,11 +780,6 @@ def HistogramOfArray(input: NDArray,
     return histogram_obj
 
 
-def __CreateImageMagickCommandLineForHistogram(filename: str, Scale: float):
-    CmdTemplate = "magick convert %(filename)s -filter point -scale %(scale)g%% -define histogram:unique-colors=true -format %%c histogram:info:- && exit"
-    return CmdTemplate % {'filename': filename, 'scale': Scale * 100}
-
-
 def __HistogramFilePillow__(filename: str, Bpp: int | None = None, Scale: float | None = None):
     if Scale is None:
         Scale = 1
@@ -809,25 +799,6 @@ def __HistogramFilePillow__(filename: str, Bpp: int | None = None, Scale: float 
 
     return histogram_obj
 
-
-def __HistogramFileImageMagick__(filename: str,
-                                 ProcPool: nornir_pools.IPool | None = None,
-                                 Bpp: int | None = None,
-                                 Scale: float | None = None):
-    if Scale is None:
-        Scale = 1
-
-    # We only scale down, so if it is over 1 assume it is a percentage
-    if Scale > 1:
-        Scale /= 100.0
-
-    if Scale > 1:
-        Scale = 1
-
-    Cmd = __CreateImageMagickCommandLineForHistogram(filename, Scale)
-    task = ProcPool.add_process(os.path.basename(filename), Cmd, shell=True)  # type: ignore[union-attr]
-
-    return task
 
 # if __name__ == '__main__':
 # 
