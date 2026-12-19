@@ -160,10 +160,8 @@ def BoundingPrimitiveFromPoints(points: NDArray) -> Rectangle | BoundingBox:
     bounds = BoundsArrayFromPoints(points)
     if bounds.shape[0] == 4:
         return Rectangle.CreateFromBounds(bounds)
-    if bounds.shape[0] == 6:
-        return BoundingBox.CreateFromBounds(bounds)
 
-    raise ValueError("Expected either 4 or 6 bounding values")
+    return BoundingBox.CreateFromBounds(bounds)
 
 
 def BoundingBoxFromPoints(points: NDArray) -> BoundingBox:
