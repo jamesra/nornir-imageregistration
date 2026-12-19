@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from unittest import mock
 
 import nornir_imageregistration
 import nornir_pools
@@ -231,6 +232,32 @@ class TestForkPoolWorkerCombinations(unittest.TestCase):
         self.assertTrue(nornir_imageregistration.UsingCupy())
         self.assertEqual(os.environ.get(NORNIR_COMPUTATIONAL_LIBRARY_ENV), "cupy")
         self.assertFalse(worker["using_cupy"])
+
+
+class TestPoolWorkerInitHook(unittest.TestCase):
+    """``ConfigureForkPoolWorker`` reaches pool workers through the ``nornir_pools`` hook registry."""
+
+    def test_importing_the_package_registers_the_hook(self):
+        from nornir_imageregistration.computational_lib import ConfigureForkPoolWorker
+
+        self.assertIn(ConfigureForkPoolWorker, nornir_pools.worker_init_hooks())
+
+    def test_default_start_method_workers_run_numpy_and_are_marked(self):
+        """Spawn (Windows) and forkserver (Linux 3.14) workers, with CuPy requested in the parent."""
+        from nornir_pools import _test_pool_tasks
+        from nornir_pools.multiprocessthreadpool import MultiprocessThreadPool
+
+        with mock.patch.dict(os.environ, {NORNIR_COMPUTATIONAL_LIBRARY_ENV: "cupy",
+                                                   NORNIR_COMPUTATIONAL_LIBRARY_REQUESTED_ENV: "cupy"}):
+            pool = MultiprocessThreadPool("worker-init-hook-backend", num_workers=1)
+            try:
+                marker = pool.add_task("marker", _test_pool_tasks.GetEnvironment, NORNIR_POOL_WORKER_ENV).wait_return()
+                using_cupy = pool.add_task("backend", nornir_imageregistration.UsingCupy).wait_return()
+            finally:
+                pool.shutdown()
+
+        self.assertEqual(marker, "1")
+        self.assertFalse(using_cupy)
 
 
 class TestSubprocessLaunchMatrix(unittest.TestCase):

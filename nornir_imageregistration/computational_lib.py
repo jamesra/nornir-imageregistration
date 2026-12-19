@@ -15,6 +15,8 @@ import multiprocessing
 import multiprocessing.reduction
 import os
 
+import nornir_pools
+
 # One-time setup so CUDA DLLs (e.g. curand64_*.dll) are found when CUDA_PATH is set.
 # Windows does not search CUDA_PATH\bin or \bin\x64 by default; add them to the DLL search path.
 def _add_cuda_bin_to_dll_path():
@@ -353,8 +355,9 @@ def ConfigureForkPoolWorker() -> None:
     """Force NumPy backend in fork-based pool workers.
 
     Fork-server workers inherit the server's ``_active_lib`` (often CuPy) without
-    re-running module import. Call from ``nornir_pools.init_pool_process`` so
-    tile/transform work never triggers CUDA in a forked worker.
+    re-running module import. Registered below as a ``nornir_pools`` worker-init hook,
+    so ``nornir_pools.init_pool_process`` runs it and tile/transform work never
+    triggers CUDA in a forked worker.
 
     Does not modify ``NORNIR_COMPUTATIONAL_LIBRARY`` (the build's requested
     backend); marks the worker with ``NORNIR_POOL_WORKER=1`` instead.
@@ -365,6 +368,11 @@ def ConfigureForkPoolWorker() -> None:
     _active_lib = ComputationLib.numpy
     _default_cupy_unverified = False
     os.environ[NORNIR_POOL_WORKER_ENV] = '1'
+
+
+# nornir_pools sits below this package, so it cannot import this function; it runs the hook instead
+# (docs/decisions/0001-pools-worker-init-hook.md).
+nornir_pools.register_worker_init(ConfigureForkPoolWorker)
 
 
 def HasCuVS() -> bool:
