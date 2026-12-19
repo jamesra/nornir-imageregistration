@@ -12,6 +12,12 @@ from typing import Protocol, Sequence
 import numpy as np
 from numpy.typing import NDArray
 
+from nornir_imageregistration.refine_shared.cell_roles import (
+    IDENTITY_PROMINENCE_QUANTILE,
+    RejectReason,
+    Role,
+    identity_prominence_floor,
+)
 from nornir_imageregistration.refine_shared.peak_ratio_gates import (
     PEAK_RATIO_MIN,
     finite_peak_ratio,
@@ -29,10 +35,6 @@ HIGH_TRAVEL_FRAC_MIN: float = 0.04
 
 # Near-settled travel bar as a fraction of max_travel (finalize travel limit).
 IDENTITY_TRAVEL_FRAC_OF_MAX: float = 0.25
-
-# Lock-candidates that clear ZNCC but sit at travel≈0 must also clear this
-# prominence quantile within the lock-cand set (best-effort only).
-IDENTITY_PROMINENCE_QUANTILE: float = 0.75
 
 # Among PEAK_AMBIGUOUS rejects, promote the upper half by peak_ratio to FREE for mesh.
 AMBIGUOUS_MESH_PROMOTE_QUANTILE: float = 0.5
@@ -159,23 +161,6 @@ def assess_best_effort_mode(
     )
 
 
-def identity_prominence_floor(
-        prominences: NDArray[np.floating],
-        lock_candidate: NDArray[np.bool_],
-        *,
-        quantile: float = IDENTITY_PROMINENCE_QUANTILE,
-) -> float | None:
-    """Prominence quantile among lock-candidates with finite scores, or None."""
-    lc = np.asarray(lock_candidate, dtype=bool).reshape(-1)
-    prom = np.asarray(prominences, dtype=np.float64).reshape(-1)
-    if lc.shape[0] != prom.shape[0]:
-        raise ValueError('prominences must match lock_candidate length')
-    sample = prom[lc & np.isfinite(prom)]
-    if sample.size == 0:
-        return None
-    return float(np.quantile(sample, float(quantile)))
-
-
 def ranked_ambiguous_mesh_ids(
         records: Sequence[_AlignmentRecordLike],
         reject_reasons: Sequence[object],
@@ -191,8 +176,6 @@ def ranked_ambiguous_mesh_ids(
     ``(travel_eps, max_travel]``, and rank at/above ``promote_quantile`` within
     that ambiguous set. Low-content rejects are never included.
     """
-    from nornir_imageregistration.refine_shared.cell_roles import RejectReason
-
     ambiguous: list[tuple[tuple[int, int], float, float]] = []
     for record, reason in zip(records, reject_reasons):
         if reason != RejectReason.PEAK_AMBIGUOUS:
@@ -225,8 +208,6 @@ def apply_best_effort_ambiguous_mesh_promotion(
 
     Clears reject reason to NONE for promoted IDs. Does not touch LOW_CONTENT.
     """
-    from nornir_imageregistration.refine_shared.cell_roles import RejectReason, Role
-
     if not promote_ids:
         role_by_id = {
             (int(r.ID[0]), int(r.ID[1])): roles[i]

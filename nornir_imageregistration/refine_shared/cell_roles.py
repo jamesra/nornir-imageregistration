@@ -53,6 +53,10 @@ DEFAULT_IDENTITY_ZNCC_MIN: float = 0.25
 # Below → IDENTITY_SUSPECT (never lock); at/above → may be LOCKABLE.
 DEFAULT_ZNCC_PROMINENCE_MIN: float = 4.0
 
+# Lock-candidates that clear ZNCC but sit at travel≈0 must also clear this
+# prominence quantile within the lock-cand set (best-effort only).
+IDENTITY_PROMINENCE_QUANTILE: float = 0.75
+
 
 @dataclass(frozen=True)
 class ZnccScore:
@@ -643,6 +647,23 @@ def field_brand_identity_suspect_ids(
     return branded
 
 
+def identity_prominence_floor(
+        prominences: NDArray[np.floating],
+        lock_candidate: NDArray[np.bool_],
+        *,
+        quantile: float = IDENTITY_PROMINENCE_QUANTILE,
+) -> float | None:
+    """Prominence quantile among lock-candidates with finite scores, or None."""
+    lc = np.asarray(lock_candidate, dtype=bool).reshape(-1)
+    prom = np.asarray(prominences, dtype=np.float64).reshape(-1)
+    if lc.shape[0] != prom.shape[0]:
+        raise ValueError('prominences must match lock_candidate length')
+    sample = prom[lc & np.isfinite(prom)]
+    if sample.size == 0:
+        return None
+    return float(np.quantile(sample, float(quantile)))
+
+
 def classify_roles(
         records: Sequence[_AlignmentRecordLike],
         *,
@@ -660,7 +681,7 @@ def classify_roles(
         peak_ratio_min: float = PEAK_RATIO_MIN,
         travel_eps: float = 0.5,
         best_effort_active: bool = False,
-        identity_prominence_quantile: float = 0.75,
+        identity_prominence_quantile: float = IDENTITY_PROMINENCE_QUANTILE,
 ) -> RoleClassificationResult:
     """Classify each free record into a Role for this pass.
 
@@ -794,7 +815,6 @@ def classify_roles(
     id_prom_floor: float | None = None
     identity_travel_bar = float(travel_eps)
     if best_effort_active:
-        from nornir_imageregistration.refine_shared.best_effort import identity_prominence_floor
         id_prom_floor = identity_prominence_floor(
             prom_arr, lock_cand, quantile=float(identity_prominence_quantile))
         identity_travel_bar = max(float(travel_eps), 0.25 * float(max_travel))
@@ -900,6 +920,7 @@ def exclude_reject_mesh_records(
 __all__ = [
     'DEFAULT_IDENTITY_ZNCC_MIN',
     'DEFAULT_ZNCC_PROMINENCE_MIN',
+    'IDENTITY_PROMINENCE_QUANTILE',
     'ZnccScore',
     'coerce_zncc_score',
     'zncc_score_passes',
@@ -921,6 +942,7 @@ __all__ = [
     'DISC_FRONT_COHERENCE_MIN',
     'active_unique_field_is_hot',
     'classify_roles',
+    'identity_prominence_floor',
     'exclude_reject_mesh_records',
     'PEAK_RATIO_MIN',
     'PEAK_RATIO_EARLY',

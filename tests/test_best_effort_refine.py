@@ -10,6 +10,7 @@ from nornir_imageregistration.alignment_record import EnhancedAlignmentRecord
 from nornir_imageregistration.refine_shared.best_effort import (
     apply_best_effort_ambiguous_mesh_promotion,
     assess_best_effort_mode,
+    identity_prominence_floor,
     ranked_ambiguous_mesh_ids,
     zncc_decoy_radius_px,
 )
@@ -87,6 +88,24 @@ class TestAssessBestEffort(unittest.TestCase):
         result = assess_best_effort_mode(
             records, lock_candidate=lc, max_travel=10.0, travel_eps=0.5)
         self.assertFalse(result.active)
+
+
+class TestIdentityProminenceFloor(unittest.TestCase):
+    """Relative prominence bar over finite lock-candidate scores."""
+
+    def test_default_quantile_over_finite_lock_candidates(self) -> None:
+        prom = np.asarray([5.0, 6.0, 7.0, 20.0, np.nan, 100.0])
+        lock_cand = np.asarray([True, True, True, True, True, False])
+        floor = identity_prominence_floor(prom, lock_cand)
+        self.assertEqual(floor, float(np.quantile([5.0, 6.0, 7.0, 20.0], 0.75)))
+
+    def test_none_without_finite_lock_candidates(self) -> None:
+        prom = np.asarray([np.nan, 3.0])
+        self.assertIsNone(identity_prominence_floor(prom, np.asarray([True, False])))
+
+    def test_length_mismatch_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            identity_prominence_floor(np.zeros(3), np.ones(2, dtype=bool))
 
 
 class TestBestEffortClassify(unittest.TestCase):
