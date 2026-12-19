@@ -197,9 +197,3 @@ class Mosaic(object):
             values.append(item)
 
         return values
-
-    def QualityScore(self, tilespath, downsample):
-        tileset = nornir_imageregistration.mosaic_tileset.CreateFromMosaic(self, image_folder=tilespath,
-                                                                           image_to_source_space_scale=downsample)
-        score = nornir_imageregistration.arrange_mosaic.ScoreMosaicQuality(tileset)
-        return score

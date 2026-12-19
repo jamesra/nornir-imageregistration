@@ -614,10 +614,6 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         refined_mosaic = nornir_imageregistration.RefineGridMosaic(self, image_source=None)
         return refined_mosaic
 
-    def QualityScore(self):
-        score = nornir_imageregistration.arrange_mosaic.ScoreMosaicQuality(self)
-        return score
-
     def ToMosaic(self):
         """Return a mosaic object for this mosaic set"""
         output = {}

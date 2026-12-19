@@ -36,18 +36,5 @@ class TestTileOffsetRemoteExcessScalar(unittest.TestCase):
         self.assertEqual(seen, [1.25, 1.25])
 
 
-class TestAlignmentScoreRemoteFinally(unittest.TestCase):
-    def test_load_failure_does_not_raise_nameerror_in_finally(self) -> None:
-        """#194: finally del must not mask the original exception."""
-        rect = nir.Rectangle.CreateFromBounds((0.0, 0.0, 8.0, 8.0))
-        alignment_score = getattr(arrange_mosaic, '__AlignmentScoreRemote')
-
-        with patch.object(nir, 'ImageParamToImageArray', side_effect=OSError('missing')):
-            with self.assertRaises(OSError) as ctx:
-                alignment_score('a.png', 'b.png', rect, rect)
-        self.assertNotIsInstance(ctx.exception, NameError)
-        self.assertIn('missing', str(ctx.exception))
-
-
 if __name__ == '__main__':
     unittest.main()

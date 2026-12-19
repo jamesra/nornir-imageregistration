@@ -538,7 +538,7 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
 
             relaxed_layout.UpdateTileTransforms(mosaic_tileset)
 
-            relaxed_mosaic = CreateSaveShowMosaic(self, mosaicBaseName + "_{0:d}pass_relaxed".format(iPass),
+            CreateSaveShowMosaic(self, mosaicBaseName + "_{0:d}pass_relaxed".format(iPass),
                                                   relaxed_layout,
                                                   tileset=mosaic_tileset,
                                                   output_dir=self.TestOutputPath,
@@ -555,22 +555,6 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
             nornir_pools.WaitOnAllPools()
 
         #  CreateSaveShowMosaic(mosaicBaseName + "_{0:d}pass_relaxed".format(iPass), relaxed_layout, initial_tiles, openwindow)
-
-        #             
-        original_score = mosaic.QualityScore(TilesDir, downsample)
-        # translated_score = translated_mosaic.QualityScore(TilesDir, downsample)
-        relaxed_score = relaxed_mosaic.QualityScore(TilesDir, downsample)
-        # translated_refined_score = translated_refined_mosaic.QualityScore(TilesDir)
-        # translated_refined_relaxed_score = translated_refined_relaxed_mosaic.QualityScore(TilesDir) 
-
-        print("Original Quality Score: %g" % original_score)
-        # print("Translated Quality Score: %g" % (translated_score))
-        print("Relaxed Quality Score: %g" % relaxed_score)
-        # print("Translated refined Quality Score: %g" % (translated_refined_score))
-        # print("Translated refined relaxed Quality Score: %g" % (translated_refined_relaxed_score))
-
-        # self.assertLess(translated_score, original_score, "Translated worse than original")
-        # self.assertLess(relaxed_score, translated_score, "Translated worse than original")
 
     def CreateMosaic(self, name, layout_obj, tiles, *args, **kwargs):
         OutputDir = os.path.join(self.TestOutputPath, name + '.mosaic')
@@ -609,10 +593,6 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
                                                         image_to_source_space_scale=downsample)
         mosaictileset.TranslateToZeroOrigin()
 
-        print("Calculating quality score")
-        original_score = mosaic.QualityScore(TilesDir, downsample)
-        print(f"Original mosaic quality score: {original_score}")
-
         # self.__RemoveExtraImages(mosaic)
 
         # assembleScale = tileset.MostCommonScalar(mosaic.ImageToTransform.values(), mosaic.TileFullPaths(TilesDir))
@@ -633,11 +613,6 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
         OutputMosaicDir = os.path.join(self.TestOutputPath, mosaicBaseName + '.png')
 
         translated_mosaic.SaveMosaic(OutputDir)
-
-        translated_score = translated_mosaic.QualityScore()
-
-        print("Original Quality Score: %g" % original_score)
-        print("Translate Quality Score: %g" % translated_score)
 
         if openwindow:
             self._ShowMosaic(translated_mosaic, OutputMosaicDir, image_to_source_space_scale=1 / downsample)
