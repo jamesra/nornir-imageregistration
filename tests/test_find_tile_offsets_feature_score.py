@@ -79,14 +79,19 @@ class _FakeOverlap:
 
 
 _ALIGNMENT_WEIGHT = 0.5
+_MASKED_NCC = 0.9
 
 
 def _find_offsets(overlaps, use_feature_score: bool):
     """Run _FindTileOffsets with the phase correlation replaced by a fixed record."""
 
     def canned(*args, **kwargs):
-        return nornir_imageregistration.AlignmentRecord(
+        record = nornir_imageregistration.AlignmentRecord(
             peak=np.array([10.0, 0.0]), weight=_ALIGNMENT_WEIGHT)
+        # Production records carry the masked NCC; _FindTileOffsets drops a pair without
+        # a finite one before the weight code runs.
+        record.masked_ncc = _MASKED_NCC
+        return record
 
     real_remote = getattr(arrange_mosaic, '__tile_offset_remote')
     real_pool = nornir_pools.GetGlobalMultithreadingPool
