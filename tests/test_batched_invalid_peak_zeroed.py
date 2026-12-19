@@ -22,6 +22,9 @@ import numpy as np
 
 from nornir_imageregistration.batched_phase_correlation import batched_find_offset
 from nornir_imageregistration.phasecorrelation import find_offset
+from nornir_imageregistration.refine_shared.cell_validity import (
+    DEFAULT_LOW_CONTENT_STD_MIN,
+)
 
 _N = 32
 _SHAPE = np.asarray([_N, _N], dtype=np.int64)
@@ -29,7 +32,8 @@ _SHAPE = np.asarray([_N, _N], dtype=np.int64)
 
 def _batched(cell_a: np.ndarray, cell_b: np.ndarray):
     peaks, weights, ratios = batched_find_offset(
-        cell_a[None].copy(), cell_b[None].copy(), _SHAPE, min_overlap=0.25)
+        cell_a[None].copy(), cell_b[None].copy(), _SHAPE, min_overlap=0.25,
+        min_std=DEFAULT_LOW_CONTENT_STD_MIN)
     return np.asarray(peaks[0], dtype=np.float64), float(weights[0]), float(ratios[0])
 
 
@@ -125,7 +129,8 @@ class TestValidCellsUnaffected(unittest.TestCase):
 
         alone_peak, _, _ = _batched(good, shifted)
         peaks, weights, _ = batched_find_offset(
-            np.stack([bad, good]), np.stack([bad, shifted]), _SHAPE, min_overlap=0.25)
+            np.stack([bad, good]), np.stack([bad, shifted]), _SHAPE, min_overlap=0.25,
+            min_std=DEFAULT_LOW_CONTENT_STD_MIN)
         peaks = np.asarray(peaks, dtype=np.float64)
 
         self.assertEqual(float(weights[0]), 0.0)
@@ -140,7 +145,8 @@ class TestValidCellsUnaffected(unittest.TestCase):
         fixed = np.stack(cells)
         moving = np.stack([np.roll(c, s, axis=0) for c, s in zip(cells, shifts)])
 
-        peaks, weights, _ = batched_find_offset(fixed, moving, _SHAPE, min_overlap=0.25)
+        peaks, weights, _ = batched_find_offset(
+            fixed, moving, _SHAPE, min_overlap=0.25, min_std=DEFAULT_LOW_CONTENT_STD_MIN)
 
         self.assertTrue(all(float(w) > 0 for w in weights))
         for peak in np.asarray(peaks, dtype=np.float64):

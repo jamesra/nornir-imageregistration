@@ -11,7 +11,7 @@ import nornir_imageregistration
 import nornir_imageregistration.batched_phase_correlation
 import nornir_imageregistration.phasecorrelation
 from nornir_imageregistration.peak_uniqueness import DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS
-from nornir_imageregistration.refine_shared.cell_validity import is_alignable_cell
+from nornir_imageregistration.refine_shared.cell_validity import is_alignable_cell, low_content_std_min_threshold
 from nornir_imageregistration.refine_shared.gpu_batch_budget import batched_fft_cell_chunk_size
 
 try:
@@ -91,6 +91,7 @@ def measure_translation_cells_batched(
     """
     num_cells = int(fixed_cells.shape[0])
     chunk_size = batched_fft_cell_chunk_size(fixed_cells.shape[1:])
+    min_std = low_content_std_min_threshold()
     if num_cells <= chunk_size:
         return nornir_imageregistration.batched_phase_correlation.batched_find_offset(
             fixed_cells,
@@ -100,7 +101,8 @@ def measure_translation_cells_batched(
             max_overlap=max_overlap,
             correlation_coefficient=correlation_coefficient,
             centroid_radius=centroid_radius,
-            peak_ratio_exclusion_radius=peak_ratio_exclusion_radius)
+            peak_ratio_exclusion_radius=peak_ratio_exclusion_radius,
+            min_std=min_std)
 
     xp = cp.get_array_module(fixed_cells)
     peak_chunks: list[NDArray[np.floating]] = []
@@ -116,7 +118,8 @@ def measure_translation_cells_batched(
             max_overlap=max_overlap,
             correlation_coefficient=correlation_coefficient,
             centroid_radius=centroid_radius,
-            peak_ratio_exclusion_radius=peak_ratio_exclusion_radius)
+            peak_ratio_exclusion_radius=peak_ratio_exclusion_radius,
+            min_std=min_std)
         peak_chunks.append(peaks)
         weight_chunks.append(weights)
         ratio_chunks.append(peak_ratios)

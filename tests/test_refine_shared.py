@@ -85,6 +85,7 @@ class TestRefineShared(unittest.TestCase):
         rng = np.random.default_rng(5)
         num_cells = 4
         fixed = rng.random((num_cells, 24, 24))
+        fixed[1] *= 1e-5  # below the low-content std floor: every chunk must apply it
         moving = fixed.copy()
         cell_shape = np.asarray((24, 24), dtype=np.int64)
         patch_target = (
@@ -99,6 +100,7 @@ class TestRefineShared(unittest.TestCase):
         np.testing.assert_allclose(chunked_peaks, full_peaks, rtol=1e-5, atol=1e-5)
         np.testing.assert_allclose(chunked_weights, full_weights, rtol=1e-5, atol=1e-5)
         np.testing.assert_allclose(chunked_ratios, full_ratios, rtol=1e-5, atol=1e-5)
+        self.assertEqual(float(chunked_weights[1]), 0.0)
 
     def test_filter_weights_by_estimate_cutoff(self) -> None:
         """Low outliers are dropped when enough samples exist."""

@@ -271,7 +271,8 @@ def batched_find_offset(fixed_cells: NDArray[np.floating],
                         correlation_coefficient: Optional[float] = None,
                         centroid_radius: int = 1,
                         peak_ratio_exclusion_radius: int = DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS,
-                        min_std: Optional[float] = None,
+                        *,
+                        min_std: float,
                         ) -> tuple[NDArray[np.floating], NDArray[np.floating], NDArray[np.floating]]:
     """Batched analog of ``phasecorrelation.find_offset`` for equal-sized cells.
 
@@ -294,8 +295,9 @@ def batched_find_offset(fixed_cells: NDArray[np.floating],
     :param centroid_radius: Centroid refinement window half-width.
     :param peak_ratio_exclusion_radius: See ``batched_find_peak``.
     :param min_std: Minimum per-cell intensity std, matching
-        ``is_alignable_cell(min_std=...)``. ``None`` reads
-        ``NORNIR_REFINE_LOW_CONTENT_STD_MIN``.
+        ``is_alignable_cell(min_std=...)``. Refinement callers pass
+        ``refine_shared.cell_validity.low_content_std_min_threshold()``; ``0.0``
+        disables the std floor.
     :return: ``(peaks (N,2), weights (N,), peak_ratios (N,))`` on the input module.
     """
     xp = cp.get_array_module(fixed_cells)
@@ -311,12 +313,7 @@ def batched_find_offset(fixed_cells: NDArray[np.floating],
     fixed = xp.asarray(fixed_cells, dtype=work_dtype)
     moving = xp.asarray(moving_cells, dtype=work_dtype)
 
-    # Imported lazily: refine_shared.cell_validity lives under a package whose
-    # __init__ imports cell_measurement, which imports this module.
-    from nornir_imageregistration.refine_shared.cell_validity import (
-        low_content_std_min_threshold)
-
-    std_threshold = float(min_std if min_std is not None else low_content_std_min_threshold())
+    std_threshold = float(min_std)
 
     # For any sample with range ``span`` over ``n`` points, std >= span / sqrt(2n):
     # the least-spread arrangement puts one point at each extreme. So a large

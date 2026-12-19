@@ -32,6 +32,9 @@ import numpy as np
 import pytest
 
 from nornir_imageregistration import batched_phase_correlation as bpc
+from nornir_imageregistration.refine_shared.cell_validity import (
+    DEFAULT_LOW_CONTENT_STD_MIN,
+)
 
 _CELL = 64
 _SHAPE = np.asarray([_CELL, _CELL])
@@ -70,7 +73,7 @@ def test_find_offset_keeps_caller_precision(dtype):
     fixed, moving = _shifted_stack(6, _CELL)
     peaks, weights, ratios = bpc.batched_find_offset(
         np.asarray(fixed, dtype=dtype), np.asarray(moving, dtype=dtype),
-        _SHAPE, min_overlap=0.25, max_overlap=1.0)
+        _SHAPE, min_overlap=0.25, max_overlap=1.0, min_std=DEFAULT_LOW_CONTENT_STD_MIN)
     assert peaks.dtype == np.dtype(dtype)
     assert weights.dtype == np.dtype(dtype)
     assert ratios.dtype == np.dtype(dtype)
@@ -101,10 +104,10 @@ def test_float32_agrees_with_float64():
     fixed, moving = _shifted_stack(32, _CELL)
     p64, w64, r64 = bpc.batched_find_offset(
         np.asarray(fixed, dtype=np.float64), np.asarray(moving, dtype=np.float64),
-        _SHAPE, min_overlap=0.25, max_overlap=1.0)
+        _SHAPE, min_overlap=0.25, max_overlap=1.0, min_std=DEFAULT_LOW_CONTENT_STD_MIN)
     p32, w32, r32 = bpc.batched_find_offset(
         np.asarray(fixed, dtype=np.float32), np.asarray(moving, dtype=np.float32),
-        _SHAPE, min_overlap=0.25, max_overlap=1.0)
+        _SHAPE, min_overlap=0.25, max_overlap=1.0, min_std=DEFAULT_LOW_CONTENT_STD_MIN)
 
     np.testing.assert_allclose(np.asarray(p32, dtype=np.float64), p64, atol=1e-4)
     np.testing.assert_allclose(np.asarray(w32, dtype=np.float64), w64, rtol=1e-3)

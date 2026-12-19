@@ -180,7 +180,7 @@ class TestMinStdParameter(unittest.TestCase):
         cell = rng.random((_N, _N)) * 0.02
         std = cell_intensity_std(cell)
 
-        for threshold in (std * 0.5, std * 2.0):
+        for threshold in (std * 0.9, std * 1.1):
             with self.subTest(threshold=threshold):
                 expected = is_alignable_cell(cell, min_std=threshold)
                 _, weights, _ = batched_find_offset(
