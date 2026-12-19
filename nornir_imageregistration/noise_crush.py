@@ -62,7 +62,11 @@ MIN_CORRECTABLE_GAIN = 0.05
 #   level 7            19        72.7   <- chosen: within 2% of the best size at a quarter of optimize=True's time
 #   level 9            72        72.0
 #   optimize=True      74        71.5   (was used for pyramid levels)
-PNG_COMPRESS_LEVEL = 7
+# 2026-12-19, build2 CPU-bound (PNG encode 24% of AssembleTiles samples). 40 real quantized 512x512 tiles (RC2-mirror
+# 0139 Raw8 level 1), one thread, level 7 at 26.0 ms and 67.2 KB: level 6 17.6 ms (+1%), level 5 9.1 ms (+3%),
+# level 4 6.6 ms (+3%), level 3 6.1 ms (+12%). build2 on RC3-v2 tiles: level 4 is the size of level 6 at a third of
+# the time. Pixels are identical at every level. James chose level 4 (relayed by Build2: Host, 2026-12-19; q002247).
+PNG_COMPRESS_LEVEL = 4
 
 #: How images coarser than level 1 are quantized (James, 2026-12-03). Rule 1: each level has its own 8-bit step and
 #: offset from :func:`level_params`, and is shrunk from the level above in counts, not in codes. Recorded as

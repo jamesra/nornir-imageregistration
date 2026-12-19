@@ -592,8 +592,8 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
             save_format = {'format': 'PNG'} if output_sink is not None else {}
             if pnginfo is not None:
                 # Crushed (quantized) tiles only; other tilesets keep optimize=True below.
-                # Benchmark behind PNG_COMPRESS_LEVEL, see noise_crush.py: level 7 is 72.7 KB at 19 ms per 512x512
-                # tile, against optimize=True 71.5 KB at 74 ms, and level 6 75.7 KB at 9 ms.
+                # Benchmark behind PNG_COMPRESS_LEVEL, see noise_crush.py: level 4 is within 3% of level 7's size at
+                # a quarter of its encode time, and optimize=True is 3x slower again.
                 imFinal.save(save_target, compress_level=PNG_COMPRESS_LEVEL, pnginfo=pnginfo, **save_format)
             else:
                 imFinal.save(save_target, optimize=True, **save_format)
