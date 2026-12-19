@@ -145,3 +145,39 @@ class BoundingBox(object):
         return "MinX: %g MinY: %g MinZ: %g MaxX: %g MaxY: %g MaxZ %g" % (
             self._bounds[iBox.MinX], self._bounds[iBox.MinY], self._bounds[iBox.MinZ], self._bounds[iBox.MaxX],
             self._bounds[iBox.MaxY], self._bounds[iBox.MaxZ])
+
+
+def BoundingPrimitiveFromPoints(points: NDArray) -> Rectangle | BoundingBox:
+    """Return a Rectangle (2D) or BoundingBox (3D) enclosing the given points.
+
+    :param points: Nx2 (XY) or Nx3 (ZYX) array of points.
+    :return: Rectangle for 2D points, BoundingBox for 3D points.
+    :raises ValueError: If bounds length is not 4 or 6.
+    """
+    if not isinstance(points, np.ndarray):
+        points = points.get()
+
+    bounds = BoundsArrayFromPoints(points)
+    if bounds.shape[0] == 4:
+        return Rectangle.CreateFromBounds(bounds)
+    if bounds.shape[0] == 6:
+        return BoundingBox.CreateFromBounds(bounds)
+
+    raise ValueError("Expected either 4 or 6 bounding values")
+
+
+def BoundingBoxFromPoints(points: NDArray) -> BoundingBox:
+    """Return the 3D axis-aligned bounding box enclosing the points.
+
+    :param points: Nx3 array of points (Z, Y, X or similar 3D).
+    :return: BoundingBox with 6 values (MinZ, MinY, MinX, MaxZ, MaxY, MaxX).
+    :raises ValueError: If points are not 3D (expected 6 bounding values).
+    """
+    if not isinstance(points, np.ndarray):
+        points = points.get()
+
+    bounds = BoundsArrayFromPoints(points)
+    if bounds.shape[0] != 6:
+        raise ValueError("Expected 6 bounding values")
+
+    return BoundingBox.CreateFromBounds(bounds)

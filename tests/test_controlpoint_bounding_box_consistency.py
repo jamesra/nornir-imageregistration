@@ -41,8 +41,8 @@ import pytest
 
 import nornir_imageregistration
 from nornir_imageregistration import spatial
-from nornir_imageregistration.spatial.converters import (
-    BoundingPrimitiveFromPoints, BoundingRectangleFromPoints)
+from nornir_imageregistration.spatial.boundingbox import BoundingPrimitiveFromPoints
+from nornir_imageregistration.spatial.converters import BoundingRectangleFromPoints
 from nornir_imageregistration.transforms import controlpointbase
 from nornir_imageregistration.transforms.meshwithrbffallback import MeshWithRBFFallback
 from nornir_imageregistration.transforms.triangulation import Triangulation

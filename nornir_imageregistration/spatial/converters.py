@@ -79,28 +79,6 @@ def BoundsArrayFromPoints(points):
         raise Exception("PointBoundingBox: Unexpected number of dimensions in point array" + str(points.shape))
 
 
-def BoundingPrimitiveFromPoints(
-        points: NDArray) -> Rectangle | "BoundingBox":
-    """Return a Rectangle (2D) or BoundingBox (3D) enclosing the given points.
-
-    :param points: Nx2 (XY) or Nx3 (ZYX) array of points.
-    :return: Rectangle for 2D points, BoundingBox for 3D points.
-    :raises ValueError: If bounds length is not 4 or 6.
-    """
-    from nornir_imageregistration.spatial.boundingbox import BoundingBox
-
-    if not isinstance(points, numpy.ndarray):
-        points = points.get()
-
-    bounds = BoundsArrayFromPoints(points)
-    if bounds.shape[0] == 4:
-        return Rectangle.CreateFromBounds(bounds)
-    if bounds.shape[0] == 6:
-        return BoundingBox.CreateFromBounds(bounds)
-
-    raise ValueError("Expected either 4 or 6 bounding values")
-
-
 def BoundingRectangleFromPoints(points: NDArray) -> Rectangle:
     """Return the axis-aligned rectangle enclosing the points; for 3D points, use XY bounds only.
 
@@ -119,23 +97,3 @@ def BoundingRectangleFromPoints(points: NDArray) -> Rectangle:
         return Rectangle.CreateFromBounds(numpy.hstack((bounds[1:3], bounds[4:6])))
 
     raise ValueError("Expected either 4 or 6 bounding values")
-
-
-def BoundingBoxFromPoints(
-        points: NDArray) -> "BoundingBox":
-    """Return the 3D axis-aligned bounding box enclosing the points.
-
-    :param points: Nx3 array of points (Z, Y, X or similar 3D).
-    :return: BoundingBox with 6 values (MinZ, MinY, MinX, MaxZ, MaxY, MaxX).
-    :raises ValueError: If points are not 3D (expected 6 bounding values).
-    """
-    from nornir_imageregistration.spatial.boundingbox import BoundingBox
-
-    if not isinstance(points, numpy.ndarray):
-        points = points.get()
-
-    bounds = BoundsArrayFromPoints(points)
-    if bounds.shape[0] != 6:
-        raise ValueError("Expected 6 bounding values")
-
-    return BoundingBox.CreateFromBounds(bounds)
