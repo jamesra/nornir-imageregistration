@@ -170,23 +170,30 @@ def SaveMosaicOffsets(offsets: list[TileOffset] | None, path: str):
     """Write tile offsets to a UTF-8 text file. Returns None.
 
     Writes a temporary file next to ``path`` and replaces ``path`` with it, so a failed or interrupted save keeps
-    the previous file instead of leaving it empty or partial.
+    the previous file instead of leaving it empty or partial. If Windows refuses the replace (file held open),
+    the same text is written in place.
     """
     if offsets is None:
         offsets = []
 
     sorted_input = sorted(offsets)
 
+    # Rows are written Y before X; the header said "X Y" until 2026-11.
+    lines = [f"{'A':4} {'B':4} {'Y':8} {'X':8} Comment\n"]
+    for o in sorted_input:
+        lines.append(f"{o.A:4} {o.B:4} {o.Y:8.1f} {o.X:8.1f} {'' if o.Comment is None else o.Comment}\n")
+    text = ''.join(lines)
+
     temp_path = path + '.tmp'
     try:
         with open(temp_path, 'w', encoding='utf-8') as offsets_file:
-            # Rows are written Y before X; the header said "X Y" until 2026-11.
-            header = f"{'A':4} {'B':4} {'Y':8} {'X':8} Comment\n"
-            offsets_file.write(header)
-            for o in sorted_input:
-                output = f"{o.A:4} {o.B:4} {o.Y:8.1f} {o.X:8.1f} {'' if o.Comment is None else o.Comment}\n"
-                offsets_file.write(output)
-        os.replace(temp_path, path)
+            offsets_file.write(text)
+        try:
+            os.replace(temp_path, path)
+        except PermissionError:
+            # Windows refuses the replace while another process holds the file open.
+            with open(path, 'w', encoding='utf-8') as offsets_file:
+                offsets_file.write(text)
     finally:
         with contextlib.suppress(OSError):
             os.remove(temp_path)

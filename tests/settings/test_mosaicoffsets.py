@@ -2,6 +2,7 @@ import os
 import importlib.util
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import nornir_imageregistration
@@ -85,6 +86,37 @@ class TestMosaicOffsetSettings(TestBase):
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), before)
         self.assertFalse(os.path.exists(path + '.tmp'))
+
+
+    def testReplaceRefusedWritesInPlaceAndLeavesNoTempFile(self):
+        """Windows refuses os.replace while another process holds the file open; the text is then written in place."""
+        path = os.path.join(self.TestOutputPath, "mosaic_offsets_locked.txt")
+        nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets("old"), path)
+
+        with mock.patch('os.replace', side_effect=PermissionError(5, 'Access is denied')):
+            nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets("M\u00fcller new"), path)
+
+        self.assertEqual(nornir_imageregistration.settings.LoadMosaicOffsets(path)[0].Comment, "M\u00fcller new")
+        self.assertFalse(os.path.exists(path + '.tmp'))
+
+
+    def testEveryOpenInSaveNamesUtf8(self):
+        """Temp write and in-place fallback both name UTF-8, whatever the locale (PYTHONUTF8 or not)."""
+        import builtins
+        path = os.path.join(self.TestOutputPath, "mosaic_offsets_open_spy.txt")
+        real_open = builtins.open
+        encodings = []
+
+        def spy(file, mode='r', *args, **kwargs):
+            if 'w' in mode:
+                encodings.append(kwargs.get('encoding'))
+            return real_open(file, mode, *args, **kwargs)
+
+        with mock.patch('builtins.open', spy), \
+                mock.patch('os.replace', side_effect=PermissionError(5, 'Access is denied')):
+            nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets("x"), path)
+
+        self.assertEqual(encodings, ['utf-8', 'utf-8'])
 
 
 if __name__ == "__main__":
