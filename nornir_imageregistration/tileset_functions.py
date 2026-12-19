@@ -512,21 +512,27 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
         }  # type: dict[Quadrant, tuple[tuple[int, int], str]]
 
         source_paths = (TopLeft, TopRight, BottomLeft, BottomRight)
-        existing_sources = [path for path in source_paths if isinstance(path, bytes) or os.path.isfile(path)]
 
-        load_futures = {
-            executor.submit(load_and_validate_tile, path, quadrant): quadrant
-            for quadrant, (_coords, path) in tile_positions.items()
-        }
         loaded_tiles: dict[Quadrant, Image.Image | None] = {}
-        for future in as_completed(load_futures):
-            quadrant = load_futures[future]
-            loaded_tiles[quadrant] = future.result()
+        if all(isinstance(path, bytes) for path in source_paths):
+            # Tiles held in memory need no I/O: decoding them here spares four thread-pool submissions per output tile.
+            for quadrant, (_coords, path) in tile_positions.items():
+                loaded_tiles[quadrant] = load_and_validate_tile(path, quadrant)
+        else:
+            load_futures = {
+                executor.submit(load_and_validate_tile, path, quadrant): quadrant
+                for quadrant, (_coords, path) in tile_positions.items()
+            }
+            for future in as_completed(load_futures):
+                quadrant = load_futures[future]
+                loaded_tiles[quadrant] = future.result()
 
+        # A source that is present but did not load is not empty space. Only the sources that did not load are
+        # checked for existence: a stat per source per output tile (a create on a share) is not needed when all load.
         failed_existing = [
             path if isinstance(path, str) else f'<{quadrant.name} tile held in memory>'
             for quadrant, (_coords, path) in tile_positions.items()
-            if any(path is existing for existing in existing_sources) and loaded_tiles.get(quadrant) is None
+            if loaded_tiles.get(quadrant) is None and (isinstance(path, bytes) or os.path.isfile(path))
         ]
 
         imComposite = None
@@ -543,6 +549,7 @@ def CreateOneTilesetTileWithPillow(TileDims: tuple[int, int], TopLeft: str | byt
             # A present source that does not load is not empty space. Skipping it left the old tile in place, and the
             # level was then marked built and quantized under the level rule over November pixels (RC1_Crush, 255
             # sections, 2026-12-08). Fail the level, naming the tiles, as BuildTilePyramids does (8094279).
+            existing_sources = [path for path in source_paths if isinstance(path, bytes) or os.path.isfile(path)]
             raise OSError(
                 f"Pyramid tile {OutputFileFullPath} not built: {len(failed_existing)} of {len(existing_sources)} "
                 f"source tile(s) present but unreadable: {failed_existing}")
