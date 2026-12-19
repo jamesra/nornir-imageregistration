@@ -8,17 +8,21 @@ Used with the slice-to-slice grid refinement code
 """
 
 import copy
-from typing import Self
+from typing import TYPE_CHECKING, Self
 
 import numpy as np
 from numpy.typing import NDArray
 
 import nornir_imageregistration
 from nornir_imageregistration import IGrid, cp
-from nornir_imageregistration.transforms.base import ITransform
 
 from nornir_shared import prettyoutput
 from nornir_shared.mathhelper import NearestPowerOfTwo
+
+if TYPE_CHECKING:
+    # Annotation only: a runtime import would close the grid_subdivision <-> transforms cycle
+    # (transforms.gridtransform imports ITKGridDivision from here); decision 0002.
+    from nornir_imageregistration.transforms.base import ITransform
 
 
 def build_coords_array(grid_dims: NDArray[np.integer]) -> NDArray[np.integer]:
@@ -225,7 +229,7 @@ class GridDivisionBase(IGrid):
         copied.TargetPoints = target_points
         return copied
 
-    def PopulateTargetPoints(self, transform: ITransform) -> NDArray[np.floating] | None:
+    def PopulateTargetPoints(self, transform: "ITransform") -> NDArray[np.floating] | None:
         """Map source lattice through *transform*; keep the Transform output backend.
 
         Host conversion belongs in CPU Grid/Triangulation constructors and at STOS save,
