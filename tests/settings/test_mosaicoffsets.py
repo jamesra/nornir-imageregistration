@@ -51,6 +51,41 @@ class TestMosaicOffsetSettings(TestBase):
             self.assertTrue(sorted_offsets[i] == offsets_reload[i],
                             f'Item {i} does not match:\n\t{sorted_offsets[i]}\n\t{offsets_reload[i]}')
 
+    def _tile_offsets(self, comment):
+        return [nornir_imageregistration.settings.TileOffset(1, 2, 342.0, -23.9, comment)]
+
+    def testNonAsciiCommentIsSavedAsUtf8AndRoundTrips(self):
+        """The Comment column is free text: it is written as UTF-8 whatever the locale code page is."""
+        comment = "M\u00fcller \u03bcm \u9855"
+        path = os.path.join(self.TestOutputPath, "mosaic_offsets_utf8.txt")
+        nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets(comment), path)
+
+        with open(path, 'rb') as f:
+            self.assertIn(comment, f.read().decode('utf-8'))
+        self.assertEqual(nornir_imageregistration.settings.LoadMosaicOffsets(path)[0].Comment, comment)
+        self.assertEqual(os.listdir(os.path.dirname(path)).count(os.path.basename(path) + '.tmp'), 0)
+
+    def testLegacyLocaleEncodedFileStillLoads(self):
+        """Files written before the UTF-8 change used the Windows code page; they still load."""
+        path = os.path.join(self.TestOutputPath, "mosaic_offsets_cp1252.txt")
+        with open(path, 'wb') as f:
+            f.write("A    B    Y        X        Comment\n   1    2    342.0    -23.9 M\u00fcller\n".encode('cp1252'))
+        self.assertEqual(nornir_imageregistration.settings.LoadMosaicOffsets(path)[0].Comment, "M\u00fcller")
+
+    def testFailedSaveKeepsPreviousFileAndLeavesNoTempFile(self):
+        """A save that fails part way (unencodable text) keeps the old file and removes its temp file."""
+        path = os.path.join(self.TestOutputPath, "mosaic_offsets_failed.txt")
+        nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets("old"), path)
+        with open(path, 'rb') as f:
+            before = f.read()
+
+        with self.assertRaises(UnicodeEncodeError):
+            nornir_imageregistration.settings.SaveMosaicOffsets(self._tile_offsets("bad \ud800"), path)
+
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), before)
+        self.assertFalse(os.path.exists(path + '.tmp'))
+
 
 if __name__ == "__main__":
     # import sys;sys.argv = ['', 'Test.testSaveLoadTranslateSettings']

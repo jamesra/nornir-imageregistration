@@ -6,9 +6,11 @@ Created on Aug 31, 2022
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import hashlib
 import math
+import os
 from collections.abc import Iterable
 from typing import Any
 
@@ -119,57 +121,75 @@ def LoadMosaicOffsets(path: str):
     """Load tile offsets from a text file; returns list of TileOffset.
 
     Rows are ``A B Y X [comment]``, space separated; ``A B nan nan no overlap`` says A and B do not overlap.
+    The file is UTF-8; a file that is not valid UTF-8 was written by an older version with the Windows code page
+    and is read as cp1252.
     """
     offsets = []
 
-    with open(path, 'r') as offsets_file:
-        csvReader = csv.reader(offsets_file, delimiter=' ', skipinitialspace=True)
-        for (line_number, line) in enumerate(csvReader):
-            if len(line) == 0:
-                continue
+    with open(path, 'rb') as raw_file:
+        raw = raw_file.read()
+    try:
+        text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = raw.decode('cp1252', errors='replace')
 
-            if line[0].startswith('#'):
-                continue
+    csvReader = csv.reader(text.splitlines(), delimiter=' ', skipinitialspace=True)
+    for (line_number, line) in enumerate(csvReader):
+        if len(line) == 0:
+            continue
 
-            # Skip the header without printing a parsing error
-            if line_number == 0 and line[0].startswith('A'):
-                continue
+        if line[0].startswith('#'):
+            continue
 
-            try:
-                A = int(line[0])
-                B = int(line[1])
-                # TileOffset puts the lower ID first and negates the offset to match.
-                Y = float(line[2])
-                X = float(line[3])
+        # Skip the header without printing a parsing error
+        if line_number == 0 and line[0].startswith('A'):
+            continue
 
-                comment = None
-                if len(line) >= 5:
-                    if len(line[4]) > 0 and line[4] != "None":
-                        comment = ' '.join(line[4:])
+        try:
+            A = int(line[0])
+            B = int(line[1])
+            # TileOffset puts the lower ID first and negates the offset to match.
+            Y = float(line[2])
+            X = float(line[3])
 
-                o = TileOffset(A=A, B=B, X=X, Y=Y, Comment=comment)
-                offsets.append(o)
-            except Exception as e:
-                print(f"Could not parse histogram line #{line_number}: {' '.join(line)}")
-                print(f"{e}")
+            comment = None
+            if len(line) >= 5:
+                if len(line[4]) > 0 and line[4] != "None":
+                    comment = ' '.join(line[4:])
+
+            o = TileOffset(A=A, B=B, X=X, Y=Y, Comment=comment)
+            offsets.append(o)
+        except Exception as e:
+            print(f"Could not parse histogram line #{line_number}: {' '.join(line)}")
+            print(f"{e}")
 
     return offsets
 
 
 def SaveMosaicOffsets(offsets: list[TileOffset] | None, path: str):
-    """Write tile offsets to a text file. Returns None."""
+    """Write tile offsets to a UTF-8 text file. Returns None.
+
+    Writes a temporary file next to ``path`` and replaces ``path`` with it, so a failed or interrupted save keeps
+    the previous file instead of leaving it empty or partial.
+    """
     if offsets is None:
         offsets = []
 
     sorted_input = sorted(offsets)
 
-    with open(path, 'w') as offsets_file:
-        # Rows are written Y before X; the header said "X Y" until 2026-11.
-        header = f"{'A':4} {'B':4} {'Y':8} {'X':8} Comment\n"
-        offsets_file.write(header)
-        for o in sorted_input:
-            output = f"{o.A:4} {o.B:4} {o.Y:8.1f} {o.X:8.1f} {'' if o.Comment is None else o.Comment}\n"
-            offsets_file.write(output)
+    temp_path = path + '.tmp'
+    try:
+        with open(temp_path, 'w', encoding='utf-8') as offsets_file:
+            # Rows are written Y before X; the header said "X Y" until 2026-11.
+            header = f"{'A':4} {'B':4} {'Y':8} {'X':8} Comment\n"
+            offsets_file.write(header)
+            for o in sorted_input:
+                output = f"{o.A:4} {o.B:4} {o.Y:8.1f} {o.X:8.1f} {'' if o.Comment is None else o.Comment}\n"
+                offsets_file.write(output)
+        os.replace(temp_path, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(temp_path)
 
 
 def MosaicOffsetsChecksum(offsets: Iterable[TileOffset] | None) -> str:
