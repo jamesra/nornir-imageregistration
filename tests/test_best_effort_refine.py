@@ -7,6 +7,7 @@ import unittest
 import numpy as np
 
 from nornir_imageregistration.alignment_record import EnhancedAlignmentRecord
+from nornir_imageregistration.refine_shared import best_effort, cell_roles
 from nornir_imageregistration.refine_shared.best_effort import (
     apply_best_effort_ambiguous_mesh_promotion,
     assess_best_effort_mode,
@@ -148,6 +149,37 @@ class TestBestEffortClassify(unittest.TestCase):
         self.assertEqual(result.role_by_id[(1, 1)], Role.LOCKABLE)
         self.assertEqual(result.role_by_id[(0, 0)], Role.IDENTITY_SUSPECT)
         self.assertEqual(result.role_by_id[(0, 1)], Role.IDENTITY_SUSPECT)
+
+    def test_default_identity_prominence_quantile_demotes(self) -> None:
+        # Same fixture as above, but classify_roles uses its default quantile.
+        records = [
+            _rec((0, 0), peak=(0.0, 0.0), peak_ratio=2.0),
+            _rec((0, 1), peak=(0.0, 0.0), peak_ratio=2.0),
+            _rec((1, 0), peak=(0.0, 0.0), peak_ratio=2.0),
+            _rec((1, 1), peak=(0.0, 0.0), peak_ratio=2.0),
+        ]
+        zncc = {
+            (0, 0): ZnccScore(peak=0.4, decoy_med=0.0, decoy_max=0.05, prominence=5.0),
+            (0, 1): ZnccScore(peak=0.4, decoy_med=0.0, decoy_max=0.05, prominence=6.0),
+            (1, 0): ZnccScore(peak=0.4, decoy_med=0.0, decoy_max=0.05, prominence=7.0),
+            (1, 1): ZnccScore(peak=0.5, decoy_med=0.0, decoy_max=0.05, prominence=20.0),
+        }
+        result = classify_roles(
+            records,
+            transform_cutoff=float('-inf'),
+            max_travel=2.0,
+            zncc_by_id=zncc,
+            best_effort_active=True,
+        )
+        self.assertEqual(result.role_by_id[(1, 1)], Role.LOCKABLE)
+        self.assertEqual(result.role_by_id[(0, 0)], Role.IDENTITY_SUSPECT)
+        self.assertEqual(result.role_by_id[(0, 1)], Role.IDENTITY_SUSPECT)
+
+    def test_best_effort_reexports_resolve(self) -> None:
+        self.assertIs(best_effort.IDENTITY_PROMINENCE_QUANTILE,
+                      cell_roles.IDENTITY_PROMINENCE_QUANTILE)
+        for name in best_effort.__all__:
+            self.assertTrue(hasattr(best_effort, name), name)
 
     def test_low_content_still_reject_with_best_effort(self) -> None:
         records = [_rec((0, 0), peak=(0.0, 0.0), peak_ratio=2.0)]
