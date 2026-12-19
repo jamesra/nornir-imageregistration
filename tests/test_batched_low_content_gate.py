@@ -17,11 +17,15 @@ ambiguous.
 """
 from __future__ import annotations
 
+import os
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from nornir_imageregistration.batched_phase_correlation import batched_find_offset
+from nornir_imageregistration.refine_shared import cell_measurement
+from nornir_imageregistration.refine_shared.runtime_config import get_runtime_config
 from nornir_imageregistration.refine_shared.cell_measurement import (
     measure_translation_cell, measure_translation_cells_batched)
 from nornir_imageregistration.refine_shared.cell_validity import (
@@ -188,6 +192,48 @@ class TestMinStdParameter(unittest.TestCase):
                     _SHAPE, min_std=threshold)
 
                 self.assertEqual(float(weights[0]) > 0.0, expected)
+
+
+class TestConfiguredThresholdReachesBatchedPath(unittest.TestCase):
+    """measure_translation_cells_batched must pass the configured floor, not 1e-3."""
+
+    _ENV = 'NORNIR_REFINE_LOW_CONTENT_STD_MIN'
+
+    def setUp(self):
+        self._saved = os.environ.get(self._ENV)
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        if self._saved is None:
+            os.environ.pop(self._ENV, None)
+        else:
+            os.environ[self._ENV] = self._saved
+        get_runtime_config(refresh=True)
+
+    def _weights(self, chunk_size=None):
+        healthy = _healthy()
+        fixed = np.stack([healthy, healthy])
+        moving = np.stack([np.roll(healthy, 3, axis=0)] * 2)
+        if chunk_size is None:
+            _, weights, _ = measure_translation_cells_batched(fixed, moving, _SHAPE)
+        else:
+            with mock.patch.object(cell_measurement, 'batched_fft_cell_chunk_size',
+                                   return_value=chunk_size):
+                _, weights, _ = measure_translation_cells_batched(fixed, moving, _SHAPE)
+        return weights
+
+    def test_env_threshold_above_cell_std_rejects_one_shot_and_chunked(self):
+        self.assertGreater(cell_intensity_std(_healthy()), DEFAULT_LOW_CONTENT_STD_MIN)
+        os.environ.pop(self._ENV, None)
+        get_runtime_config(refresh=True)
+        self.assertTrue(np.all(np.asarray(self._weights()) > 0.0), 'passes at the default')
+
+        os.environ[self._ENV] = '0.5'
+        get_runtime_config(refresh=True)
+        self.assertGreater(0.5, cell_intensity_std(_healthy()))
+        for chunk in (None, 1):
+            with self.subTest(chunk=chunk):
+                self.assertTrue(np.all(np.asarray(self._weights(chunk)) == 0.0))
 
 
 if __name__ == '__main__':
