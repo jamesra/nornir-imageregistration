@@ -361,20 +361,6 @@ def ScaleImage(image: NDArray, scalar: float) -> NDArray:
     return sp.ndimage.zoom(image, zoom=scalar, order=order)
 
 
-def ExtractROI(image: NDArray, center, area) -> NDArray:
-    """Returns an ROI around a center point with the area, if the area passes a boundary the ROI
-       maintains the same area, but is shifted so the entire area remains in the image.
-       USES NUMPY (Y,X) INDEXING"""
-
-    half_area = area / 2.0
-    x_range = SafeROIRange(center - half_area[1], area[1], maxVal=image.shape[1])
-    y_range = SafeROIRange(center - half_area[0], area[0], maxVal=image.shape[0])
-
-    ROI = image[y_range, x_range]
-
-    return ROI
-
-
 def SafeROIRange(start: int, count: int, maxVal: int, minVal: int = 0) -> list[int]:
     """
     Returns a range cropped within min and max values, but always attempts to have count entries in the ROI.
