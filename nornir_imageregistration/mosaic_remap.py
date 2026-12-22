@@ -22,9 +22,6 @@ from numpy.typing import NDArray
 
 import nornir_imageregistration
 
-DEFAULT_TILE_SHAPE = (4080.0, 4080.0)
-
-
 class RemapStatus(enum.IntEnum):
     """How a point was mapped."""
     MAPPED = 0  # inside the image of the tile nearest its centre among the shared tiles that contain it
@@ -75,7 +72,9 @@ class MosaicPointRemapper:
                  tile_shape: tuple[float, float] | None = None, margin: float = 2.0):
         """
         :param tile_shape: (height, width) of the tile images in the pixel units of the transforms. Default: read
-            from the old transform's mapped bounding box where it has one, else 4080 x 4080.
+            from the old transform's mapped bounding box where it has one. Translation and rigid transforms have
+            none: pass the section's tile shape then (the header of its first full-size tile; tile size depends on
+            the scope and camera).
         :param margin: pixels of slack when testing whether a mapped point is inside a tile image.
         """
         old_t, new_t = _transforms(old), _transforms(new)
@@ -105,13 +104,13 @@ class MosaicPointRemapper:
         try:
             box = transform.MappedBoundingBox  # translation-only transforms carry no bounding box
         except (AttributeError, NotImplementedError, ValueError):
-            return DEFAULT_TILE_SHAPE
-        if box is None:  # rigid transforms have the attribute but hold no box until one is mapped
-            return DEFAULT_TILE_SHAPE
-        height, width = float(box.MaxY - box.MinY), float(box.MaxX - box.MinX)
-        if height > 0 and width > 0:
-            return height, width
-        return DEFAULT_TILE_SHAPE
+            box = None
+        if box is not None:  # rigid transforms have the attribute but hold no box until one is mapped
+            height, width = float(box.MaxY - box.MinY), float(box.MaxX - box.MinX)
+            if height > 0 and width > 0:
+                return height, width
+        raise ValueError(f"{type(transform).__name__} has no tile bounding box; pass tile_shape=(height, width) "
+                         "read from the section's first full-size tile (tile size depends on the scope and camera)")
 
     def remap(self, points: NDArray[np.floating]) -> RemapResult:
         """Map (N, 2) points in (Y, X) order from the old mosaic's frame to the new mosaic's."""

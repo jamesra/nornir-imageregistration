@@ -184,7 +184,8 @@ class MosaicFile(object):
         '''
 
         if ImageSize is None:
-            ImageSize = [(4080, 4080)] * len(Entries)
+            # Not written to the file (tile size lives in the images); no camera-specific default is invented.
+            ImageSize = [None] * len(Entries)
         elif not isinstance(ImageSize, list):
             assert (len(ImageSize) == 2), "Expect tuple or list indicating image size"
             ImageSize = [tuple(ImageSize)] * len(Entries)
