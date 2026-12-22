@@ -9,6 +9,7 @@ import numpy as np
 from nornir_imageregistration.transforms.controlpointbase import ControlPointBase
 from nornir_imageregistration.transforms.landmark import Landmark_CPU, Landmark_GPU
 from nornir_imageregistration.transforms.triangulation import Triangulation, Triangulation_GPUComponent
+from parity_tolerances import PARITY_ATOL_FLOAT32, PARITY_ATOL_LOOSE
 
 try:
     import cupy as cp
@@ -61,7 +62,7 @@ class TestCpuGpuControlPointParity(unittest.TestCase):
         host_out = ControlPointBase.RemoveDuplicateControlPoints(host)
         device_out = ControlPointBase.RemoveDuplicateControlPoints(device)
         self.assertEqual(host_out.shape[0], 3)
-        np.testing.assert_allclose(_as_host(device_out), _as_host(host_out), rtol=0, atol=1e-5)
+        np.testing.assert_allclose(_as_host(device_out), _as_host(host_out), rtol=0, atol=PARITY_ATOL_FLOAT32)
 
     def test_flip_numpy_cupy_match(self) -> None:
         host_pts = _sample_point_pairs()
@@ -72,10 +73,10 @@ class TestCpuGpuControlPointParity(unittest.TestCase):
         before = _as_host(cpu.points).copy()
         cpu.Flip()
         gpu.Flip()
-        np.testing.assert_allclose(_as_host(gpu.points), _as_host(cpu.points), rtol=0, atol=1e-4)
+        np.testing.assert_allclose(_as_host(gpu.points), _as_host(cpu.points), rtol=0, atol=PARITY_ATOL_LOOSE)
         # X columns (indices 1 and 3) must change; Y columns stay put.
         self.assertFalse(np.allclose(before[:, 1], _as_host(cpu.points)[:, 1]))
-        np.testing.assert_allclose(before[:, 0], _as_host(cpu.points)[:, 0], rtol=0, atol=1e-4)
+        np.testing.assert_allclose(before[:, 0], _as_host(cpu.points)[:, 0], rtol=0, atol=PARITY_ATOL_LOOSE)
 
     def test_flip_warped_numpy_cupy_match(self) -> None:
         host_pts = np.array(
@@ -92,11 +93,11 @@ class TestCpuGpuControlPointParity(unittest.TestCase):
         center = np.array([5.0, 5.0], dtype=np.float64)
         cpu.FlipWarped(flip_center=center)
         gpu.FlipWarped(flip_center=cp.asarray(center))
-        np.testing.assert_allclose(_as_host(gpu.points), _as_host(cpu.points), rtol=0, atol=1e-4)
+        np.testing.assert_allclose(_as_host(gpu.points), _as_host(cpu.points), rtol=0, atol=PARITY_ATOL_LOOSE)
         # Source X flipped about center; source Y restored (no permanent Y shift).
         expected_source = host_pts[:, 2:4].copy()
         expected_source[:, 1] = -(expected_source[:, 1] - 5.0) + 5.0
-        np.testing.assert_allclose(_as_host(cpu.points)[:, 2:4], expected_source, rtol=0, atol=1e-4)
+        np.testing.assert_allclose(_as_host(cpu.points)[:, 2:4], expected_source, rtol=0, atol=PARITY_ATOL_LOOSE)
 
     def test_gpu_update_target_accepts_cupy_point(self) -> None:
         """Pyre MovePoint passes a CuPy row into UpdateTargetPointsByIndex (NearestFixedPoint)."""
@@ -112,7 +113,7 @@ class TestCpuGpuControlPointParity(unittest.TestCase):
         gpu = Triangulation_GPUComponent(cp.asarray(host_pts.copy()))
         point = gpu.TargetPoints[0] + cp.asarray([1.5, -2.0], dtype=gpu.TargetPoints.dtype)
         gpu.UpdateTargetPointsByIndex(0, point)
-        np.testing.assert_allclose(_as_host(gpu.TargetPoints[0]), _as_host(point), rtol=0, atol=1e-4)
+        np.testing.assert_allclose(_as_host(gpu.TargetPoints[0]), _as_host(point), rtol=0, atol=PARITY_ATOL_LOOSE)
 
 
 if __name__ == "__main__":

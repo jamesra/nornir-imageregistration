@@ -14,6 +14,7 @@ import numpy as np
 import nornir_imageregistration
 from nornir_imageregistration.transforms import gridtransform
 from nornir_imageregistration.transforms.gridwithrbffallback import GridWithRBFFallback_GPUComponent
+from parity_tolerances import PARITY_ATOL_TIGHT
 
 EXTENT = 1000.0
 GRID_N = 5
@@ -52,7 +53,7 @@ class TestHostOnlyWorker(unittest.TestCase):
         self.assertIsInstance(result, np.ndarray)
         self.assertEqual((3, 2), result.shape)
         self.assertTrue(np.all(np.isfinite(result)))
-        np.testing.assert_allclose(result, points - np.array([7.25, -3.75]), atol=1e-6)
+        np.testing.assert_allclose(result, points - np.array([7.25, -3.75]), atol=PARITY_ATOL_TIGHT)
         self.assertEqual((0, 2), empty.shape)
 
 

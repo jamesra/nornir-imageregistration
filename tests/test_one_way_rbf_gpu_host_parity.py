@@ -32,6 +32,7 @@ from nornir_imageregistration.transforms.one_way_rbftransform import (
     OneWayRBFWithLinearCorrection,
     OneWayRBFWithLinearCorrection_GPUComponent,
 )
+from parity_tolerances import PARITY_ATOL_LOOSE, PARITY_ATOL_LOOSEST
 
 cp = pytest.importorskip('cupy')
 
@@ -87,7 +88,7 @@ def test_gpu_matches_host_on_the_rigid_path(name):
     host_out = np.asarray(host.Transform(PROBE))
     device_out = nornir_imageregistration.EnsureNumpyArray(device.Transform(PROBE))
 
-    np.testing.assert_allclose(device_out, host_out, atol=1e-4)
+    np.testing.assert_allclose(device_out, host_out, atol=PARITY_ATOL_LOOSE)
 
 
 @pytest.mark.parametrize('name', sorted(RIGID_CASES))
@@ -103,7 +104,7 @@ def test_gpu_matches_the_rigid_transform_object(name):
     delegated_out = nornir_imageregistration.EnsureNumpyArray(
         device._rigid_transform.Transform(cp.asarray(PROBE)))
 
-    np.testing.assert_allclose(inline_out, delegated_out, atol=1e-4)
+    np.testing.assert_allclose(inline_out, delegated_out, atol=PARITY_ATOL_LOOSE)
 
 
 def test_gpu_result_stays_on_device():
@@ -128,7 +129,7 @@ def test_non_rigid_fit_still_uses_the_rbf_path():
     host_out = np.asarray(host.Transform(PROBE))
     device_out = nornir_imageregistration.EnsureNumpyArray(device.Transform(PROBE))
 
-    np.testing.assert_allclose(device_out, host_out, atol=1e-3)
+    np.testing.assert_allclose(device_out, host_out, atol=PARITY_ATOL_LOOSEST)
 
 
 def test_vstack_shapes_do_not_mismatch():

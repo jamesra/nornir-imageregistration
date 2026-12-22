@@ -54,6 +54,11 @@ def _time(fn: Callable[[], object], n: int = 5, warmup: int = 1) -> float:
     return (time.perf_counter() - t0) / n
 
 
+def _time_ms(fn: Callable[[], object], n: int = 5, warmup: int = 1) -> float:
+    """Return mean milliseconds for *n* synchronized calls after *warmup*."""
+    return _time(fn, n=n, warmup=warmup) * 1e3
+
+
 def bench_p3() -> None:
     """Log-polar upload/coerce vs host-only, plus a full LogPolar registration."""
     import cupy as cp
@@ -82,8 +87,8 @@ def bench_p3() -> None:
             stos_brute._coerce_to_source_module(tgt, np),
         )
 
-    print(f"  upload+coerce 1024^2: {_time(upload_then_coerce, n=8) * 1e3:.2f} ms")
-    print(f"  coerce-only 1024^2:   {_time(coerce_only, n=8) * 1e3:.2f} ms")
+    print(f"  upload+coerce 1024^2: {_time_ms(upload_then_coerce, n=8):.2f} ms")
+    print(f"  coerce-only 1024^2:   {_time_ms(coerce_only, n=8):.2f} ms")
 
     def logpolar_only() -> object:
         return stos_brute._find_angle_and_scale_with_logpolar(
@@ -95,8 +100,8 @@ def bench_p3() -> None:
             source_image=cp.asarray(src), target_image=cp.asarray(tgt),
             source_stats=src_stats, target_stats=tgt_stats, min_overlap=0.5)
 
-    print(f"  logpolar host inputs:   {_time(logpolar_only, n=3) * 1e3:.1f} ms")
-    print(f"  logpolar after upload:  {_time(logpolar_after_upload, n=3) * 1e3:.1f} ms")
+    print(f"  logpolar host inputs:   {_time_ms(logpolar_only, n=3):.1f} ms")
+    print(f"  logpolar after upload:  {_time_ms(logpolar_after_upload, n=3):.1f} ms")
 
     src_h = nornir_imageregistration.ImagePermutationHelper(src, None)
     tgt_h = nornir_imageregistration.ImagePermutationHelper(tgt, None)
@@ -142,8 +147,8 @@ def bench_a7() -> None:
             coords, coords, img2,
             output_origin=(0, 0), output_area=(16, 16), cval=0)
 
-    print(f"  empty coords: {_time(empty_warp, n=20) * 1e3:.3f} ms")
-    print(f"  invalid subroi: {_time(invalid_subroi, n=20) * 1e3:.3f} ms")
+    print(f"  empty coords: {_time_ms(empty_warp, n=20):.3f} ms")
+    print(f"  invalid subroi: {_time_ms(invalid_subroi, n=20):.3f} ms")
 
 
 def bench_t1() -> None:
@@ -163,7 +168,7 @@ def bench_t1() -> None:
         return OneWayRBFWithLinearCorrection_GPUComponent.CreateBetaMatrix(
             pts, OneWayRBFWithLinearCorrection_GPUComponent.DefaultBasisFunction)
 
-    print(f"  GPU Beta N={n}: {_time(beta, n=3) * 1e3:.1f} ms")
+    print(f"  GPU Beta N={n}: {_time_ms(beta, n=3):.1f} ms")
     pts_np = rng.random((n, 2), dtype=np.float32) * 1000.0
     cpu = OneWayRBFWithLinearCorrection.CreateBetaMatrix(
         pts_np, OneWayRBFWithLinearCorrection.DefaultBasisFunction)
@@ -187,7 +192,7 @@ def bench_t2() -> None:
             return idx.query(pts[:8], k=1)
 
         kind = type(build_nearest_neighbor_index(pts)).__name__
-        print(f"  N={n} build+query8: {_time(run, n=5) * 1e3:.2f} ms  {kind}")
+        print(f"  N={n} build+query8: {_time_ms(run, n=5):.2f} ms  {kind}")
 
 
 def bench_cdist() -> None:
@@ -208,8 +213,8 @@ def bench_cdist() -> None:
             return cdist(host, host)
 
         print(
-            f"  N={n} GPU: {_time(gpu_cdist, n=5) * 1e3:.2f} ms  "
-            f"host: {_time(host_cdist, n=5) * 1e3:.2f} ms"
+            f"  N={n} GPU: {_time_ms(gpu_cdist, n=5):.2f} ms  "
+            f"host: {_time_ms(host_cdist, n=5):.2f} ms"
         )
 
 
@@ -227,7 +232,7 @@ def bench_r2() -> None:
     def zncc() -> object:
         return _masked_zncc_stack(a, b)
 
-    print(f"  stack {n}x{h}x{w}: {_time(zncc, n=5) * 1e3:.1f} ms")
+    print(f"  stack {n}x{h}x{w}: {_time_ms(zncc, n=5):.1f} ms")
 
 
 def bench_p4() -> None:
@@ -246,8 +251,8 @@ def bench_p4() -> None:
         return pad_image_for_phase_correlation(
             img, min_overlap=0.5, image_median=stats.median, image_stddev=stats.std)
 
-    print(f"  pad 512 no stats:   {_time(pad_no_stats, n=8) * 1e3:.2f} ms")
-    print(f"  pad 512 with stats: {_time(pad_with_stats, n=8) * 1e3:.2f} ms")
+    print(f"  pad 512 no stats:   {_time_ms(pad_no_stats, n=8):.2f} ms")
+    print(f"  pad 512 with stats: {_time_ms(pad_with_stats, n=8):.2f} ms")
 
 
 def bench_r7() -> None:
@@ -297,8 +302,8 @@ def bench_a5() -> None:
         _sync()
         return out
 
-    print(f"  serial 12x256:   {_time(serial, n=2, warmup=1) * 1e3:.1f} ms")
-    print(f"  threads 12x256:  {_time(threaded, n=2, warmup=1) * 1e3:.1f} ms")
+    print(f"  serial 12x256:   {_time_ms(serial, n=2, warmup=1):.1f} ms")
+    print(f"  threads 12x256:  {_time_ms(threaded, n=2, warmup=1):.1f} ms")
 
 
 _BENCHES: dict[str, Callable[[], None]] = {

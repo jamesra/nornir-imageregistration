@@ -18,6 +18,7 @@ import nornir_imageregistration
 from nornir_imageregistration.grid_subdivision import ITKGridDivision
 from nornir_imageregistration.transforms.gridtransform import GridTransform_GPUComponent
 from nornir_imageregistration.transforms.triangulation import Triangulation_GPUComponent
+from parity_tolerances import PARITY_ATOL_FLOAT32, PARITY_ATOL_LOOSE, PARITY_ATOL_LOOSEST
 
 try:
     import cupy as cp
@@ -80,7 +81,7 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
 
         expected = nornir_imageregistration.EnsureNumpyArray(reference.InverseTransform(query_points))
         actual = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
-        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=PARITY_ATOL_FLOAT32)
 
     def test_grid_inverse_returns_nan_when_qhull_cannot_triangulate(self) -> None:
         """When Qhull cannot triangulate the control points, inverse coordinates are NaN."""
@@ -118,7 +119,7 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
             _sample_grid_transform().InverseTransform(query_points),
         )
         actual = nornir_imageregistration.EnsureNumpyArray(transform.InverseTransform(query_points))
-        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-5)
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=PARITY_ATOL_FLOAT32)
         self.assertTrue(transform._scipy_inverse_interp)
 
     def test_grid_inverse_on_a_regular_lattice_runs_on_gpu(self) -> None:
@@ -131,7 +132,7 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
 
         self.assertFalse(transform._scipy_inverse_interp)
         self.assertIsInstance(transform._InverseInterpolator.tri, scipy.spatial.Delaunay)
-        np.testing.assert_allclose(result, source_np[:1], rtol=0, atol=1e-5)
+        np.testing.assert_allclose(result, source_np[:1], rtol=0, atol=PARITY_ATOL_FLOAT32)
 
     def test_grid_inverse_uses_gpu_path_by_default(self) -> None:
         """GridTransform_GPUComponent evaluates its inverse on the GPU (not on the host).
@@ -188,7 +189,7 @@ class TestLinearNDCuPyFallback(unittest.TestCase):
         self.assertGreater(valid.sum(), 50, 'Expected at least 50 valid interior query points')
         np.testing.assert_allclose(
             gpu_result[valid], cpu_result[valid],
-            rtol=0, atol=1e-3,
+            rtol=0, atol=PARITY_ATOL_LOOSEST,
             err_msg='GPU inverse does not match SciPy Qhull inverse within tolerance',
         )
 
@@ -242,7 +243,7 @@ class TestScipyQhullInverseFallback(unittest.TestCase):
         self.assertGreater(valid.sum(), len(target_np) // 2)
         np.testing.assert_allclose(
             cpu_result[valid], source_np[valid],
-            rtol=0, atol=1e-5,
+            rtol=0, atol=PARITY_ATOL_FLOAT32,
             err_msg='Fallback interpolator does not return source values at control points',
         )
 
@@ -270,7 +271,7 @@ class TestScipyQhullInverseFallback(unittest.TestCase):
         self.assertGreater(valid.sum(), 200)
         np.testing.assert_allclose(
             gpu_result[valid], cpu_result[valid],
-            rtol=0, atol=1e-4,
+            rtol=0, atol=PARITY_ATOL_LOOSE,
             err_msg='End-to-end inverse does not match the SciPy Qhull reference',
         )
 

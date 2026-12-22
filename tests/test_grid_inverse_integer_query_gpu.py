@@ -22,6 +22,7 @@ import numpy as np
 import scipy.ndimage
 from nornir_imageregistration import assemble, assemble_tiles, mosaic_tileset
 from nornir_imageregistration.files.mosaicfile import MosaicFile
+from parity_tolerances import PARITY_ATOL_TIGHT
 
 _TILE = 256
 _GRID = 5  # control points per axis
@@ -99,7 +100,7 @@ class TestGridInverseIntegerQueryGpu(unittest.TestCase):
         np.testing.assert_array_equal(np.isnan(expected), np.isnan(got))
         inside = ~np.isnan(expected).any(axis=1)
         self.assertGreater(int((~inside).sum()), 0)
-        np.testing.assert_allclose(got[inside], expected[inside], atol=1e-6)
+        np.testing.assert_allclose(got[inside], expected[inside], atol=PARITY_ATOL_TIGHT)
 
     def test_cupy_assembly_matches_numpy(self) -> None:
         np_image, np_mask = self._assemble(nornir_imageregistration.ComputationLib.numpy)
@@ -170,7 +171,7 @@ class TestGpuTransformsIntegerQueries(unittest.TestCase):
                     self.assertEqual('f', got.dtype.kind)
                     np.testing.assert_array_equal(np.isnan(expected), np.isnan(got))
                     finite = ~np.isnan(expected)
-                    np.testing.assert_allclose(got[finite], expected[finite], atol=1e-6)
+                    np.testing.assert_allclose(got[finite], expected[finite], atol=PARITY_ATOL_TIGHT)
 
 
 if __name__ == '__main__':

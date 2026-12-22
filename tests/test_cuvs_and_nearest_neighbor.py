@@ -10,6 +10,7 @@ from nornir_imageregistration.nearest_neighbor import (
     build_nearest_neighbor_index,
 )
 from nornir_imageregistration.spatial_distance import cdist as pairwise_cdist
+from parity_tolerances import PARITY_ATOL_FLOAT32, PARITY_ATOL_LOOSE, PARITY_ATOL_LOOSEST, PARITY_RTOL_LOOSE
 
 
 def _to_numpy(x):
@@ -92,7 +93,7 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
         np.testing.assert_allclose(
             _to_numpy(dist.diagonal()),
             np.zeros(host.shape[0]),
-            atol=1e-5,
+            atol=PARITY_ATOL_FLOAT32,
         )
 
     @unittest.skipUnless(
@@ -106,8 +107,8 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
         xb = cp.asarray([[0.0, 0.0], [0.0, 1.0]], dtype=cp.float64)
         dist = pairwise_cdist(xa, xb)
         self.assertIs(cp.get_array_module(dist), cp)
-        np.testing.assert_allclose(_to_numpy(dist[0, 0]), 0.0, atol=1e-5)
-        np.testing.assert_allclose(_to_numpy(dist[1, 1]), np.sqrt(2.0), atol=1e-5)
+        np.testing.assert_allclose(_to_numpy(dist[0, 0]), 0.0, atol=PARITY_ATOL_FLOAT32)
+        np.testing.assert_allclose(_to_numpy(dist[1, 1]), np.sqrt(2.0), atol=PARITY_ATOL_FLOAT32)
 
     @unittest.skipUnless(
         nornir_imageregistration.HasCudaDevice() and nornir_imageregistration.HasCuVS(),
@@ -129,8 +130,8 @@ class TestGpuCdistUsesCuVS(unittest.TestCase):
         np.testing.assert_allclose(
             _to_numpy(dist_view),
             _to_numpy(dist_contig),
-            atol=1e-3,
-            rtol=1e-4,
+            atol=PARITY_ATOL_LOOSEST,
+            rtol=PARITY_RTOL_LOOSE,
         )
         self.assertLess(float(_to_numpy(dist_view).max()), 1.0e6)
 
@@ -194,8 +195,8 @@ class TestEnsureCupyFloat32Contiguity(unittest.TestCase):
         d_view, i_view = idx_view.query(probe, k=1)
         d_contig, i_contig = idx_contig.query(cp.ascontiguousarray(probe), k=1)
         np.testing.assert_array_equal(_to_numpy(i_view), _to_numpy(i_contig))
-        np.testing.assert_allclose(_to_numpy(d_view), _to_numpy(d_contig), atol=1e-4)
-        np.testing.assert_allclose(_to_numpy(d_view), np.zeros(16), atol=1e-4)
+        np.testing.assert_allclose(_to_numpy(d_view), _to_numpy(d_contig), atol=PARITY_ATOL_LOOSE)
+        np.testing.assert_allclose(_to_numpy(d_view), np.zeros(16), atol=PARITY_ATOL_LOOSE)
 
 
 class TestLateCupyCuVSImport(unittest.TestCase):

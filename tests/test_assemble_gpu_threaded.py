@@ -17,6 +17,7 @@ import nornir_imageregistration.assemble_tiles as assemble_tiles
 import nornir_imageregistration.mosaic_tileset
 import nornir_imageregistration.transforms.factory as factory
 from nornir_imageregistration.transforms.rigid import Rigid
+from parity_tolerances import PARITY_ATOL_LOOSEST
 
 
 def _build_synthetic_mosaic(tmp_dir: str, n_tiles: int, tile_shape=(64, 64)) -> nornir_imageregistration.mosaic_tileset.MosaicTileset:
@@ -68,7 +69,7 @@ class TestAssembleGpuThreaded(unittest.TestCase):
         c = self._EDGE_CROP
         h = min(img_s.shape[0], img_p.shape[0]) - c
         w = min(img_s.shape[1], img_p.shape[1]) - c
-        np.testing.assert_allclose(img_s[c:h, c:w], img_p[c:h, c:w], atol=1e-3,
+        np.testing.assert_allclose(img_s[c:h, c:w], img_p[c:h, c:w], atol=PARITY_ATOL_LOOSEST,
                                    err_msg=msg or "serial and parallel outputs differ")
 
     def test_serial_and_parallel_numpy_identical(self):

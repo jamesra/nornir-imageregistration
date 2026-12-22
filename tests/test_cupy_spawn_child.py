@@ -15,6 +15,9 @@ import nornir_imageregistration
 import numpy as np
 import pytest
 
+# PROVISIONAL: hang guard for a spawned CuPy child; settled by the longest observed run, times a safety factor.
+SPAWN_CHILD_TIMEOUT_S = 300  # seconds
+
 # Child-side code lives in a module written to tmp_path: spawn children re-import the
 # function by module name, which a pytest-collected test module does not reliably allow.
 _CHILD_MODULE = textwrap.dedent(
@@ -78,7 +81,7 @@ def _run_in(context_name: str, func, *args):
     """Run ``func(*args)`` in one worker of a ``context_name`` pool and return its result."""
     context = multiprocessing.get_context(context_name)
     with concurrent.futures.ProcessPoolExecutor(max_workers=1, mp_context=context) as pool:
-        return pool.submit(func, *args).result(timeout=300)
+        return pool.submit(func, *args).result(timeout=SPAWN_CHILD_TIMEOUT_S)
 
 
 def _require_gpu() -> None:
