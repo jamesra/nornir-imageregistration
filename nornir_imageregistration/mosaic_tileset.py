@@ -30,6 +30,26 @@ _PREFETCH_WORKERS = 4
 # a little later; the waits give another process time to finish its strip. After the last wait the error is raised.
 _GPU_OOM_RETRY_WAITS_S: tuple[float, ...] = (5.0, 30.0, 120.0)
 
+# Largest strip canvas, in pixels, assembled on the GPU. A strip's GPU memory grows with its area: on RC2 section 11
+# (2026-12-22, CuPy pool after the first strip) 33.6 Mpx held 0.67 GiB, 134 Mpx 1.55 GiB and 537 Mpx 8.66 GiB. The host
+# estimate (EstimateMaxTempImageArea) caps at 512 Mpx from RAM alone, so eight AssembleTiles lanes on one 24 GB card
+# could not all fit: 64% of RC3-v2 sections (139 of 218 in 24 h) fell back to NumPy, 66 of them at once because the
+# strip needed more than the pool's limit. Strips this size are not slower (section 22, 34.5k tiles: 981 s at 512 Mpx,
+# 850 s at 134 Mpx) and tiles are identical whatever the strip width (d4d0449).
+GPU_STRIP_AREA_PX = 134_217_728
+# GPU bytes per strip pixel to budget against a CuPy pool limit: measured 12-21, rounded up.
+GPU_STRIP_BYTES_PER_PX = 24
+
+
+def gpu_strip_area_px(requested_area: float, pool_limit_bytes: int = 0) -> float:
+    """The strip area to assemble on the GPU: the requested area, at most ``GPU_STRIP_AREA_PX`` and at most what
+    ``pool_limit_bytes`` (a CuPy pool limit; 0 means none set) holds at ``GPU_STRIP_BYTES_PER_PX``."""
+    area = min(requested_area, GPU_STRIP_AREA_PX)
+    if pool_limit_bytes > 0:
+        area = min(area, pool_limit_bytes / GPU_STRIP_BYTES_PER_PX)
+    return area
+
+
 # CuPy's pool OutOfMemoryError text when a limit is set (CuPy 14: "Out of memory allocating N bytes
 # (allocated so far: M bytes, limit set to: L bytes).").
 _POOL_LIMIT_OOM = re.compile(r'allocating ([\d,]+) bytes \(allocated so far: [\d,]+ bytes, limit set to: ([\d,]+) bytes\)')
@@ -384,6 +404,11 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         if max_temp_image_area is None:
             max_temp_image_area = mosaic_fixed_bounding_box.Area
 
+        use_cp = nornir_imageregistration.GetActiveComputationLib() == nornir_imageregistration.ComputationLib.cupy
+        if use_cp:
+            max_temp_image_area = gpu_strip_area_px(
+                max_temp_image_area, int(nornir_imageregistration.cp.get_default_memory_pool().get_limit()))
+
         template_image_shape = None  # Shape of the image we will assemble at each step
         template_image_grid_dims = None  # Dimensions of tiles contained within each working_image
         if max_temp_image_area >= np.prod(scaled_mosaic_fixed_bounding_box_shape):
@@ -412,7 +437,6 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         # Overlap next-column AssembleImage with ImageToTilesGenerator on CPU
         # (peak RAM ≈ 2× strip). Keep serial strips on CuPy — concurrent GPU
         # canvases near-fill VRAM on large sections (RPC3 601 measured ~22 GB).
-        use_cp = nornir_imageregistration.GetActiveComputationLib() == nornir_imageregistration.ComputationLib.cupy
         strip_workers = 1 if use_cp else 2
 
         # Strip regions are cheap metadata; the assembled strips are not (RC2 1240: ~1.5 GB each, 60 strips).
