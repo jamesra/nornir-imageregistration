@@ -35,8 +35,10 @@ _GPU_OOM_RETRY_WAITS_S: tuple[float, ...] = (5.0, 30.0, 120.0)
 # estimate (EstimateMaxTempImageArea) caps at 512 Mpx from RAM alone, so eight AssembleTiles lanes on one 24 GB card
 # could not all fit: 64% of RC3-v2 sections (139 of 218 in 24 h) fell back to NumPy, 66 of them at once because the
 # strip needed more than the pool's limit. Strips this size are not slower (section 22, 34.5k tiles: 981 s at 512 Mpx,
-# 850 s at 134 Mpx) and tiles are identical whatever the strip width (d4d0449).
-GPU_STRIP_AREA_PX = 134_217_728
+# 850 s at 134 Mpx) and tiles are identical whatever the strip width (d4d0449). 400 tiles of section 11 held 1.9-2.2 GiB
+# at 134 Mpx and 1.0-1.1 GiB at 67 and 34 Mpx (build2 8 lanes: 134 Mpx with a 3 GiB floor oversubscribed the card),
+# in the same time, so 67 Mpx.
+GPU_STRIP_AREA_PX = 67_108_864
 # GPU bytes per strip pixel to budget against a CuPy pool limit: measured 12-21, rounded up.
 GPU_STRIP_BYTES_PER_PX = 24
 
