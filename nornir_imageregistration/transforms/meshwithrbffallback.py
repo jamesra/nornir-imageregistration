@@ -49,10 +49,14 @@ def _nan_mapped_points(points) -> NDArray[np.floating]:
 
 
 def _ensure_float32_64(arr, xp):
-    """Ensure array has float32 or float64 dtype for RBF; use xp (numpy or cupy) so CuPy arrays stay on device."""
+    """Ensure array has float32 or float64 dtype for RBF; use xp (numpy or cupy) so CuPy arrays stay on device.
+
+    Integer queries (assembly's int32 pixel grid) become float64, as NumPy promotion does, so they map exactly like
+    the same points given as float64; float32 lost up to 1.4 px in the RBF fallback against the host twin.
+    """
     if arr.dtype == xp.float32 or arr.dtype == xp.float64:
         return arr
-    return xp.asarray(arr, dtype=xp.float32)
+    return xp.asarray(arr, dtype=xp.float64)
 
 
 def _build_cpu_rbf_with_weights(source_points, target_points) -> OneWayRBFWithLinearCorrection:
