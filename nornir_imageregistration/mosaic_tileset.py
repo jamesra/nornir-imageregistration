@@ -497,8 +497,12 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
             """Decode a tile ahead of its strip; a failure here resurfaces when the assembly loads the tile itself."""
             try:
                 _ = tile.Image
-            except Exception:
-                logger.debug("Prefetch of a tile image failed; the assembly will retry", exc_info=True)
+            except Exception as exc:
+                # A full shared GPU is routine here (the strip retries and the NumPy fallback handle it): no traceback.
+                if _is_gpu_out_of_memory(exc):
+                    logger.debug("Prefetch of a tile image ran out of GPU memory; the assembly will retry: %s", exc)
+                else:
+                    logger.debug("Prefetch of a tile image failed; the assembly will retry", exc_info=True)
 
         try:
             with nornir_pools.InstrumentedThreadPoolExecutor('mosaic-strips', max_workers=strip_workers) as executor,                 nornir_pools.InstrumentedThreadPoolExecutor('mosaic-prefetch', max_workers=_PREFETCH_WORKERS) as prefetcher:
