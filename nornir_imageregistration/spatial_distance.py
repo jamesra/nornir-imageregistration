@@ -56,19 +56,15 @@ def array_to_numpy_host(a: Any) -> np.ndarray:
 def _cdist_same_dtype(XA: Any, XB: Any, xp: Any) -> tuple[Any, Any]:
     """Put *XB* on *xp* and match dtypes. CuVS pairwise_distance requires both.
 
-    Mixed float32/float64 is downcast to float32: GPU control points are stored
-    as float32, so promoting queries to float64 would invent precision the
-    landmarks do not have.
+    Both are promoted to the common type (NumPy promotion), so a float64 or int32 query
+    against float32 control points is measured in float64. Downcasting to float32 cost
+    the TPS basis r^2*log(r) about 0.1 px at r ~ 1000 px against the float64 host twin,
+    and made a float query differ from the same points as int32.
     """
     XB = xp.asarray(XB)
     if XA.dtype == XB.dtype:
         return XA, XB
-    dta = np.dtype(XA.dtype)
-    dtb = np.dtype(XB.dtype)
-    if np.issubdtype(dta, np.floating) and np.issubdtype(dtb, np.floating):
-        dtype = dta if dta.itemsize <= dtb.itemsize else dtb
-    else:
-        dtype = np.promote_types(dta, dtb)
+    dtype = np.promote_types(np.dtype(XA.dtype), np.dtype(XB.dtype))
     return xp.asarray(XA, dtype=dtype), xp.asarray(XB, dtype=dtype)
 
 
@@ -77,8 +73,8 @@ def cdist(XA: Any, XB: Any, metric: str = "euclidean", **kwargs: Any) -> Any:
 
     CuPy inputs use CuVS via CuPyX whenever ``HasCuVS()`` is true. Extra kwargs
     are forwarded to SciPy's ``cdist`` on the host path and to CuPyX where
-    supported. Mixed float32/float64 inputs are downcast to float32 so CuVS
-    does not raise ``Inputs must have the same dtypes``.
+    supported. Mixed dtypes are promoted to their common type (float32 with float64
+    or int32 gives float64) so CuVS does not raise ``Inputs must have the same dtypes``.
     """
     xp = cp.get_array_module(XA)
     if xp is np:

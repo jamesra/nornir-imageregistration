@@ -31,6 +31,19 @@ class TestHasCuVS(unittest.TestCase):
             self.assertFalse(nornir_imageregistration.HasCuVS())
 
 
+class TestCdistDtypePromotion(unittest.TestCase):
+    """Mixed-dtype cdist inputs are promoted, never downcast, so the query's dtype can't set the precision."""
+
+    def test_mixed_dtypes_promote_to_common_type(self):
+        from nornir_imageregistration.spatial_distance import _cdist_same_dtype
+        control = np.zeros((3, 2), dtype=np.float32)
+        for query_dtype, expected in ((np.float64, np.float64), (np.int32, np.float64), (np.float32, np.float32)):
+            with self.subTest(query=np.dtype(query_dtype).name):
+                xa, xb = _cdist_same_dtype(np.zeros((2, 2), dtype=query_dtype), control, np)
+                self.assertEqual(np.dtype(expected), xa.dtype)
+                self.assertEqual(np.dtype(expected), xb.dtype)
+
+
 class TestNearestNeighborIndex(unittest.TestCase):
     """build_nearest_neighbor_index and .query(points, k=1) match cKDTree-style behavior."""
 
