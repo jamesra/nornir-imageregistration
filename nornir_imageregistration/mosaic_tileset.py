@@ -22,8 +22,19 @@ import nornir_pools
 
 logger = logging.getLogger(__name__)
 
-# Threads decoding tile images ahead of the strips that need them (PNG decode releases the GIL)
+# Threads decoding tile images ahead of the strips that need them (PNG decode releases the GIL).
+# PROVISIONAL: chosen by eye, never measured. A decode-rate sweep (1, 2, 4, 8 threads) on one real section would settle it.
 _PREFETCH_WORKERS = 4
+
+# Strips assembling at once. On CuPy one: concurrent GPU canvases near-fill VRAM on large sections (RPC3 601 measured
+# about 22 GB). On NumPy two overlap AssembleImage with ImageToTilesGenerator (peak RAM about 2x a strip).
+_CUPY_STRIP_WORKERS = 1
+_NUMPY_STRIP_WORKERS = 2
+
+# Strips beyond the assembling window whose tile images are decoded ahead, on CuPy; NumPy decodes on demand.
+# PROVISIONAL: section 11 (400 tiles, 134 Mpx) held 2.15 GiB at 2, 2.07 at 1 and 1.93 at 0, in 18.8, 15.9 and 15.3 s,
+# so prefetch gave nothing on a warm local copy; the NAS case it was made for is unmeasured.
+_CUPY_PREFETCH_STRIPS = 2
 
 # A CuPy strip that runs out of device memory is retried after this process returns its cached blocks, once per
 # wait. Several assembly processes can share one GPU and each CuPy pool keeps its peak, so the memory is often free
@@ -38,8 +49,10 @@ _GPU_OOM_RETRY_WAITS_S: tuple[float, ...] = (5.0, 30.0, 120.0)
 # 850 s at 134 Mpx) and tiles are identical whatever the strip width (d4d0449). 400 tiles of section 11 held 1.9-2.2 GiB
 # at 134 Mpx and 1.0-1.1 GiB at 67 and 34 Mpx (build2 8 lanes: 134 Mpx with a 3 GiB floor oversubscribed the card),
 # in the same time, so 67 Mpx.
+# PROVISIONAL: one section (RC2 11, run 2026-12-22); a second section of a different tile size would settle it.
 GPU_STRIP_AREA_PX = 67_108_864
-# GPU bytes per strip pixel to budget against a CuPy pool limit: measured 12-21, rounded up.
+# GPU bytes per strip pixel to budget against a CuPy pool limit: measured 12-21 (section 11, pool bytes / strip
+# pixels at 34, 134 and 537 Mpx), rounded up. PROVISIONAL: one section.
 GPU_STRIP_BYTES_PER_PX = 24
 
 
@@ -439,7 +452,7 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         # Overlap next-column AssembleImage with ImageToTilesGenerator on CPU
         # (peak RAM ≈ 2× strip). Keep serial strips on CuPy — concurrent GPU
         # canvases near-fill VRAM on large sections (RPC3 601 measured ~22 GB).
-        strip_workers = 1 if use_cp else 2
+        strip_workers = _CUPY_STRIP_WORKERS if use_cp else _NUMPY_STRIP_WORKERS
 
         # Strip regions are cheap metadata; the assembled strips are not (RC2 1240: ~1.5 GB each, 60 strips).
         # Submit lazily so at most strip_workers strips are assembling while one is being sliced, and consume them in
@@ -485,7 +498,7 @@ class MosaicTileset(typing.Dict[int, nornir_imageregistration.Tile]):
         del last_strip_of_tile
 
         if prefetch_strips is None:
-            prefetch_strips = 2 if use_cp else 0
+            prefetch_strips = _CUPY_PREFETCH_STRIPS if use_cp else 0
 
         pending: collections.deque = collections.deque()
         prefetch_futures: collections.deque = collections.deque()
