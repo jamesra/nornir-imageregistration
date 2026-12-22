@@ -4,6 +4,16 @@ Created on Aug 4, 2022
 @author: u0490822
 """
 
+# User-setting defaults of TranslateSettings, from its first version (508f1fe, 2022-08-30); arrange_mosaic reads
+# the relaxation ones from here too. PROVISIONAL: no measurement recorded; settle with translate_report scores
+# (seam NCC, flagged joins) on RC2 0943 and RPC3 0195 at neighbouring values.
+# Least overlap fraction of two tiles' predicted overlap to register them.
+DEFAULT_MIN_OVERLAP = 0.02
+# Relaxation stops after this many iterations, or when the largest tension vector (px) falls below the cutoff.
+DEFAULT_MAX_RELAX_ITERATIONS = 150
+DEFAULT_MAX_RELAX_TENSION_CUTOFF = 1.0
+
+
 class TranslateSettings(object):
     """
     Settings for translating a mosaic
@@ -69,9 +79,9 @@ class TranslateSettings(object):
         :param bool mask_extrema:  If True, mask the extrema min/max values of each overlapping region in the translate step with random noise.  Useful for images with large regions of background such as found in CMP light microscopy images
         """
 
-        self.min_overlap = 0.02 if min_overlap is None else min_overlap
-        self.max_relax_iterations = 150 if max_relax_iterations is None else max_relax_iterations
-        self.max_relax_tension_cutoff = 1.0 if max_relax_tension_cutoff is None else max_relax_tension_cutoff
+        self.min_overlap = DEFAULT_MIN_OVERLAP if min_overlap is None else min_overlap
+        self.max_relax_iterations = DEFAULT_MAX_RELAX_ITERATIONS if max_relax_iterations is None else max_relax_iterations
+        self.max_relax_tension_cutoff = DEFAULT_MAX_RELAX_TENSION_CUTOFF if max_relax_tension_cutoff is None else max_relax_tension_cutoff
         self.feature_score_threshold = feature_score_threshold
         self.offset_acceptance_threshold = 1.0 if offset_acceptance_threshold is None else offset_acceptance_threshold
         self.min_translate_iterations = 1 if min_translate_iterations is None else min_translate_iterations

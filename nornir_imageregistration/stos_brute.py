@@ -47,6 +47,7 @@ from nornir_imageregistration.registration_control import (
     report_progress,
 )
 from nornir_imageregistration.settings import StosBruteSettings, AngleSearchRange, SliceToSliceMethod
+from nornir_imageregistration.settings.stos_brute import DEFAULT_MIN_OVERLAP
 from nornir_imageregistration.nornir_image_types import ImageLike
 import threading
 
@@ -157,10 +158,15 @@ _LOGPOLAR_WARP_ORDER = 0
 _LOGPOLAR_RADIUS_DIVISOR = 4
 # B1 scale: log-polar warp of DoG |FFT| magnitude (radius divisor 2 vs angle 4).
 _RADIAL_FFT_RADIUS_DIVISOR = 2
+# Difference-of-Gaussians band (px at the working downsample) before the radial FFT scale seed (5f450ea, 2025-04-01).
+# PROVISIONAL: settle with scale-seed error vs band on tests/test_logpolar_dog_scale_seed.py pairs and RPC3 manuals.
+_LOGPOLAR_DOG_LOW_SIGMA_PX = 4
+_LOGPOLAR_DOG_HIGH_SIGMA_PX = 20
 
-# Match Pyre Operations→Log Polar (Fast): StosBruteSettings.min_overlap + LimitImageSize=818.
+# Match Pyre Operations→Log Polar (Fast): StosBruteSettings.min_overlap + LimitImageSize=818 (19d91d3, 2026-07-11).
 # AlignSections / buildmanager LogPolar should use these so GPU container matches desktop Pyre.
-LOGPOLAR_PIPELINE_MIN_OVERLAP = 0.75
+# The 818 is Pyre's LimitImageSize setting (external: the desktop tool's value this pipeline reproduces).
+LOGPOLAR_PIPELINE_MIN_OVERLAP = DEFAULT_MIN_OVERLAP
 LOGPOLAR_PIPELINE_LARGEST_DIMENSION = 818
 
 #: A finished log-polar pose whose masked NCC r (band-passed images, masks applied) is below this is checked by a full
@@ -168,6 +174,20 @@ LOGPOLAR_PIPELINE_LARGEST_DIMENSION = 818
 #: Blob ds16 with masks (2026-12-14): the right log-polar poses scored r 0.25-0.32, the wrong ones (696-695 at 174 deg
 #: flipped against a true -97 deg; 691-693 in one run) 0.08-0.09.
 LOGPOLAR_POSE_MIN_NCC = 0.15
+
+# Log-polar pose ambiguity gates (50a41ef, 2026-06-21), shared by the ``ambiguous`` flag and the narrow-angle refine
+# trigger (b5e6476, #259). Peak ratios are best / second peak; the strength delta is |original - rotated-180| / max.
+# PROVISIONAL: no measurement recorded; settle with the gate inputs' distributions over the RC2 IDoc test pairs
+# (tests/test_logpolar_narrow_refine_gate.py pairs) split by right / wrong pose.
+_LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO = 1.35
+_LOGPOLAR_AMBIGUOUS_TRANSLATION_PEAK_RATIO = 1.12
+_LOGPOLAR_AMBIGUOUS_STRENGTH_DELTA_RATIO = 0.12
+# An angle/scale peak ratio below this is ambiguous on its own. PROVISIONAL: as above.
+_LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO_ALONE = 1.2
+# A +180 deg FFT peak must beat the upright one by this factor when log-polar found |angle| <= 45 deg (50a41ef).
+# PROVISIONAL: settle with upright vs +180 peak strengths of known-pose pairs.
+_LOGPOLAR_ROTATED_180_MIN_STRENGTH_RATIO = 1.15
+_LOGPOLAR_ROTATED_180_SMALL_ANGLE_DEG = 45.0
 
 # Accept flipud only when final ScoreOneAngle weight beats upright by this factor.
 # Early LogPolar peak_strength can prefer a wrong flip (e.g. RPC3 770–769).
@@ -251,7 +271,8 @@ def _logpolar_fft_magnitude(
     if use_dog:
         host = nornir_imageregistration.EnsureNumpyArray(padded_image)
         win = nornir_imageregistration.EnsureNumpyArray(window)
-        filtered = skimage.filters.difference_of_gaussians(host, low_sigma=4, high_sigma=20)
+        filtered = skimage.filters.difference_of_gaussians(
+            host, low_sigma=_LOGPOLAR_DOG_LOW_SIGMA_PX, high_sigma=_LOGPOLAR_DOG_HIGH_SIGMA_PX)
         freq = _fft2_image(filtered * win)
         return np.abs(_fftshift_image(freq))
     xp = cp.get_array_module(padded_image)
@@ -530,9 +551,9 @@ def _logpolar_needs_narrow_angle_refine(d: LogPolarDiagnostics) -> bool:
     refine entirely — see #259 / ``test_idoc_690_691_matches_stos_brute_reference``.
     """
     return bool(
-        d.angle_peak_ratio < 1.35
-        or d.translation_peak_ratio < 1.12
-        or d.strength_delta_ratio < 0.12
+        d.angle_peak_ratio < _LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO
+        or d.translation_peak_ratio < _LOGPOLAR_AMBIGUOUS_TRANSLATION_PEAK_RATIO
+        or d.strength_delta_ratio < _LOGPOLAR_AMBIGUOUS_STRENGTH_DELTA_RATIO
     )
 
 
@@ -1206,7 +1227,7 @@ def pad_and_rotate_image(image: NDArray,
                          angle: float,
                          image_stats: nornir_imageregistration.ImageStats | None,
                          desired_shape: tuple[int, int] | None = None,
-                         min_overlap: float = 0.75,
+                         min_overlap: float = DEFAULT_MIN_OVERLAP,
                          original_shape: NDArray | tuple[int, int] | None = None,
                          power_of_two: bool = False,
                          ) -> NDArray:
@@ -2451,7 +2472,7 @@ def ScoreManyAnglesGpu(target_original: NDArray,
                        angles: Sequence[float],
                        target_stats: nornir_imageregistration.ImageStats | None = None,
                        source_stats: nornir_imageregistration.ImageStats | None = None,
-                       min_overlap: float = 0.75,
+                       min_overlap: float = DEFAULT_MIN_OVERLAP,
                        fixed_shape: tuple[int, int] | None = None,
                        cancel_event: threading.Event | None = None,
                        progress_callback: ProgressCallback | None = None) -> list[nornir_imageregistration.AlignmentRecord]:
@@ -2514,7 +2535,7 @@ def ScoreOneAngle(target_original: NDArray, source_original: NDArray,
                   target_stats: nornir_imageregistration.ImageStats | None = None,
                   source_stats: nornir_imageregistration.ImageStats | None = None,
                   target_image_prepadded: bool = True,
-                  min_overlap: float = 0.75,
+                  min_overlap: float = DEFAULT_MIN_OVERLAP,
                   source_scale: float = 1.0,
                   fixed_shape: tuple[int, int] | None = None,
                   fft_target: NDArray | None = None) -> nornir_imageregistration.AlignmentRecord:
@@ -2749,7 +2770,8 @@ def _find_angle_and_scale_with_logpolar(source_image: NDArray[np.floating],
     else:
         strength_ratio = rotated_peak.peak_strength / max(original_peak.peak_strength, 1e-6)
         # When log-polar finds a small angle, a marginally stronger +180° FFT peak is often spurious.
-        if abs(recovered_angle) <= 45.0 and strength_ratio < 1.15:
+        if (abs(recovered_angle) <= _LOGPOLAR_ROTATED_180_SMALL_ANGLE_DEG
+                and strength_ratio < _LOGPOLAR_ROTATED_180_MIN_STRENGTH_RATIO):
             selected_peak = original_peak
         else:
             selected_peak = rotated_peak
@@ -2768,9 +2790,11 @@ def _find_angle_and_scale_with_logpolar(source_image: NDArray[np.floating],
         max(float(original_peak.peak_strength), float(rotated_peak.peak_strength)), 1e-6
     )
     ambiguous = bool(
-        angle_scale_peak_ratio < 1.2
-        or (translation_peak_ratio < 1.12 and angle_scale_peak_ratio < 1.35)
-        or (strength_delta_ratio < 0.12 and angle_scale_peak_ratio < 1.35)
+        angle_scale_peak_ratio < _LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO_ALONE
+        or (translation_peak_ratio < _LOGPOLAR_AMBIGUOUS_TRANSLATION_PEAK_RATIO
+            and angle_scale_peak_ratio < _LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO)
+        or (strength_delta_ratio < _LOGPOLAR_AMBIGUOUS_STRENGTH_DELTA_RATIO
+            and angle_scale_peak_ratio < _LOGPOLAR_AMBIGUOUS_ANGLE_PEAK_RATIO)
     )
 
     diagnostics = LogPolarDiagnostics(

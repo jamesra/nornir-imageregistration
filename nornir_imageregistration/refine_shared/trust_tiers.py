@@ -8,14 +8,14 @@ from typing import Mapping, Sequence, TypeVar
 import numpy as np
 from numpy.typing import NDArray
 
-from nornir_imageregistration.refine_shared.coherent_residual import INLIER_COS_MIN
+from nornir_imageregistration.refine_shared.coherent_residual import INLIER_COS_MIN, LOCK_FRAC_TRIGGER
 from nornir_imageregistration.refine_shared.peak_ratio_gates import PEAK_RATIO_MIN, finite_peak_ratio
 
 # Minimum 4-connected cluster of unique peaks when no locks exist yet.
 CLUSTER_MIN_SIZE: int = 3
 # Travel within this factor of the cluster median is mutually consistent.
 CLUSTER_TRAVEL_FACTOR: float = 2.0
-LOCK_FRAC_TRIGGER: float = 0.05
+# LOCK_FRAC_TRIGGER (low-lock quality flag) is the recovery trigger defined in coherent_residual.
 RecordT = TypeVar('RecordT')
 
 

@@ -13,6 +13,8 @@ from nornir_imageregistration.refine_shared.failure_mode_stats import peak_direc
 from nornir_imageregistration.refine_shared.peak_ratio_gates import PEAK_RATIO_MIN, finite_peak_ratio
 
 # Always-on constants (no feature-flag env). Healthy pairs (~33% locks) never trigger.
+# Lock fraction below which a pair is low-lock: recovery runs here and trust_tiers flags it (f400b41).
+# PROVISIONAL: settle with the final lock-fraction distribution over Grid16 Manual and healthy pairs.
 LOCK_FRAC_TRIGGER = 0.05
 COHERENCE_MIN = 0.85
 MIN_UNIQUE_PEAKS = 50

@@ -22,6 +22,7 @@ import nornir_pools
 import nornir_shared.prettyoutput
 
 from nornir_imageregistration.settings.mosaic_tile_offset import TileOffset
+from nornir_imageregistration.settings.translate import DEFAULT_MAX_RELAX_ITERATIONS, DEFAULT_MAX_RELAX_TENSION_CUTOFF
 from nornir_imageregistration.tile_overlap import TileOverlap
 from nornir_imageregistration.mosaic_tileset import MosaicTileset
 from nornir_imageregistration.tile import Tile
@@ -283,10 +284,10 @@ def TranslateTiles(transforms, imagepaths, excess_scalar, imageScale=None, max_r
     """
 
     if max_relax_iterations is None:
-        max_relax_iterations = 150
+        max_relax_iterations = DEFAULT_MAX_RELAX_ITERATIONS
 
     if max_relax_tension_cutoff is None:
-        max_relax_tension_cutoff = 1.0
+        max_relax_tension_cutoff = DEFAULT_MAX_RELAX_TENSION_CUTOFF
 
     if imageScale is None:
         imageScale = nornir_imageregistration.tileset.MostCommonScalar(transforms, imagepaths)

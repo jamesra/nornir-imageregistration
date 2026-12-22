@@ -5,17 +5,19 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from nornir_imageregistration.refine_shared.runtime_config import get_runtime_config
+from nornir_imageregistration.refine_shared.runtime_config import (
+    DEFAULT_LOW_CONTENT_STD_MIN as DEFAULT_LOW_CONTENT_STD_MIN,  # re-exported: tests import it from here
+    get_runtime_config,
+)
 
 try:
     import cupy as cp
 except (ModuleNotFoundError, ImportError):
     import nornir_imageregistration.cupy_thunk as cp
 
-# Default minimum std-dev of ROI intensities (float64) for alignable content.
-# Override: NORNIR_REFINE_LOW_CONTENT_STD_MIN (unset = this default).
-# Source cells below this are sticky measure-skip + REJECT(LOW_CONTENT).
-DEFAULT_LOW_CONTENT_STD_MIN: float = 1e-3
+# DEFAULT_LOW_CONTENT_STD_MIN (runtime_config): min std-dev of ROI intensities (float64) for alignable content.
+# Override: NORNIR_REFINE_LOW_CONTENT_STD_MIN (unset = that default).
+# Source cells below it are sticky measure-skip + REJECT(LOW_CONTENT).
 
 
 def low_content_std_min_threshold() -> float:

@@ -62,28 +62,42 @@ class FinalizeEvaluationResult:
     rejected_not_lockable_count: int = 0
 
 
+# Finalize / unlock defaults, read by FinalizeSettings and settings.grid_refinement.GridRefinement.
+# All from 60d410e (2026-07-29, shared grid-refine finalize gating).
+# PROVISIONAL: no measurement recorded; settle with lock fraction and residual vs manual on Grid16 Manual pairs
+# plus one healthy pair (Refine-grid-trust-questions verification) at neighbouring values.
+DEFAULT_MIN_FINALIZE_PASS: int = 2
+DEFAULT_FINALIZE_STABILITY_PASSES: int = 2
+DEFAULT_FINALIZE_STABILITY_EPSILON_PX: float = 0.5
+# Travel, as a multiple of max_travel_for_finalization, that unlocks a finalized cell.
+DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER: float = 1.5
+# PROVISIONAL (same origin and settling measurement as above).
+DEFAULT_WEIGHT_DROP_FRACTION: float = 0.15
+
+
 @dataclass(frozen=True)
 class FinalizeSettings:
     """Finalize / unlock knobs used by evaluate_finalize_candidates."""
 
     max_travel_for_finalization: float
-    min_finalize_pass: int = 2
-    finalize_stability_passes: int = 2
-    finalize_stability_epsilon_px: float = 0.5
-    finalize_unlock_travel_multiplier: float = 1.5
-    weight_drop_fraction: float = 0.15
+    min_finalize_pass: int = DEFAULT_MIN_FINALIZE_PASS
+    finalize_stability_passes: int = DEFAULT_FINALIZE_STABILITY_PASSES
+    finalize_stability_epsilon_px: float = DEFAULT_FINALIZE_STABILITY_EPSILON_PX
+    finalize_unlock_travel_multiplier: float = DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER
+    weight_drop_fraction: float = DEFAULT_WEIGHT_DROP_FRACTION
 
     @classmethod
     def from_grid_refinement(cls, settings: object) -> FinalizeSettings:
         """Build from a GridRefinement-like object with optional new attributes."""
         return cls(
             max_travel_for_finalization=float(getattr(settings, 'max_travel_for_finalization')),
-            min_finalize_pass=int(getattr(settings, 'min_finalize_pass', 2)),
-            finalize_stability_passes=int(getattr(settings, 'finalize_stability_passes', 2)),
+            min_finalize_pass=int(getattr(settings, 'min_finalize_pass', DEFAULT_MIN_FINALIZE_PASS)),
+            finalize_stability_passes=int(
+                getattr(settings, 'finalize_stability_passes', DEFAULT_FINALIZE_STABILITY_PASSES)),
             finalize_stability_epsilon_px=float(
-                getattr(settings, 'finalize_stability_epsilon_px', 0.5)),
+                getattr(settings, 'finalize_stability_epsilon_px', DEFAULT_FINALIZE_STABILITY_EPSILON_PX)),
             finalize_unlock_travel_multiplier=float(
-                getattr(settings, 'finalize_unlock_travel_multiplier', 1.5)),
+                getattr(settings, 'finalize_unlock_travel_multiplier', DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER)),
         )
 
 

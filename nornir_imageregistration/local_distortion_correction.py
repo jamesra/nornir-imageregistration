@@ -527,7 +527,7 @@ def _prewarp_tile_for_grid_refine(
                 coverage_source,
                 **warp_kwargs))
 
-        valid_mask = coverage > 0.999
+        valid_mask = coverage > _MASK_VALID_MIN
         warped_image = xp.where(valid_mask, warped_image, 0)
 
         del read_coords
@@ -6559,6 +6559,13 @@ def EnsureMaxContrast(image: NDArray) -> NDArray:
     return (image - image.min()) / range
 
 
+# Default rotations (degrees) tried when aligning one point with no anglesToSearch: an even grid of
+# _DEFAULT_POINT_ANGLE_COUNT angles over +- the half width (1.5 deg steps). From 2652cd9 (2018-10-10), no measurement.
+# PROVISIONAL: settle with the angle each cell picks on Grid16 Manual pairs (spread vs half width and step).
+_DEFAULT_POINT_ANGLE_HALF_WIDTH_DEG: float = 7.5
+_DEFAULT_POINT_ANGLE_COUNT: int = 11
+
+
 def StartAttemptAlignPoint(pool: nornir_pools.IPool,
                            taskname: str,
                            transform: nornir_imageregistration.ITransform,
@@ -6580,7 +6587,8 @@ def StartAttemptAlignPoint(pool: nornir_pools.IPool,
     :param estimate_angle: See :func:`AttemptAlignPoint`.
     """
     if anglesToSearch is None:
-        anglesToSearch = np.linspace(-7.5, 7.5, 11)
+        anglesToSearch = np.linspace(-_DEFAULT_POINT_ANGLE_HALF_WIDTH_DEG, _DEFAULT_POINT_ANGLE_HALF_WIDTH_DEG,
+                                     _DEFAULT_POINT_ANGLE_COUNT)
         # Ensure we check a non-rotated alignment
         anglesToSearch = np.union1d(anglesToSearch, [0])
 
@@ -6687,7 +6695,8 @@ def AttemptAlignPoint(transform: nornir_imageregistration.ITransform,
         the pose-clamped fit it already computed for the cell.
     """
     if anglesToSearch is None:
-        anglesToSearch = np.linspace(-7.5, 7.5, 11)
+        anglesToSearch = np.linspace(-_DEFAULT_POINT_ANGLE_HALF_WIDTH_DEG, _DEFAULT_POINT_ANGLE_HALF_WIDTH_DEG,
+                                     _DEFAULT_POINT_ANGLE_COUNT)
 
     if rigid_transform is None:
         rigid_transform = ApproximateRigidTransformByTargetPoints(input_transform=transform,

@@ -7,6 +7,12 @@ from pydantic import BaseModel, ConfigDict
 from nornir_imageregistration.settings.angle_range import AngleSearchRange
 
 
+# Least overlap fraction of the two images a StosBrute candidate must have (ee9c655, 2024-11-22). Higher values reduce
+# false positives but may not register offset images. Also the log-polar pipeline's value, matching Pyre (19d91d3).
+# PROVISIONAL: no measurement recorded; settle with pose_check over the RC2 IDoc test pairs at 0.5-0.85.
+DEFAULT_MIN_OVERLAP: float = 0.75
+
+
 class SliceToSliceMethod(enum.Enum):
     BruteForce = 1  # Test every angle in a list of provided angles and choose the best
     LogPolar = 2  # Use log polar registration to find the best angle and scale in one calculation
@@ -17,7 +23,7 @@ class StosBruteSettings(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     angles: AngleSearchRange | Sequence[float] | AbstractSet[float] | None = None
-    min_overlap: float = 0.75  # The minimum amount of overlap we require in the images.  Higher values reduce false positives but may not register offset images
+    min_overlap: float = DEFAULT_MIN_OVERLAP  # The minimum amount of overlap we require in the images.  Higher values reduce false positives but may not register offset images
     source_image_scale_factors: tuple[float, ...] | NDArray[np.floating] | None = None
     """Amount to scale the warped image before attempting registration,
     this handles cases where multiple scopes are used with slightly differnt magnification values """
@@ -45,7 +51,7 @@ class StosBruteSettings(BaseModel):
     def __init__(self,
                  method: SliceToSliceMethod | None = None,
                  angles: AngleSearchRange | Sequence[float] | None = None,
-                 min_overlap: float = 0.75,
+                 min_overlap: float = DEFAULT_MIN_OVERLAP,
                  source_image_scale_factors: NDArray[np.floating] | None = None,
                  larget_dimension: int | None = 1024,
                  try_flipped: bool = True,

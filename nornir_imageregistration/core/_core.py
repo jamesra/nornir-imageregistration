@@ -2313,6 +2313,12 @@ def ForceGrayscale(image: np.ndarray):
     return image
 
 
+# Luma weights of R, G, B from ITU-R BT.601 (external standard; the weights Pillow's 'L' conversion uses).
+_BT601_LUMA_R = 0.299
+_BT601_LUMA_G = 0.587
+_BT601_LUMA_B = 0.114
+
+
 def RgbLikeToGrayscaleLuminance(image: NDArray) -> tuple[NDArray, bool]:
     """Convert RGB/RGBA (or HxWx2 grayscale+alpha) stacks to a single 2D plane.
 
@@ -2334,13 +2340,13 @@ def RgbLikeToGrayscaleLuminance(image: NDArray) -> tuple[NDArray, bool]:
         r = image[..., 0].astype(xp.float64, copy=False)
         g = image[..., 1].astype(xp.float64, copy=False)
         b = image[..., 2].astype(xp.float64, copy=False)
-        out = r * 0.299 + g * 0.587 + b * 0.114
+        out = r * _BT601_LUMA_R + g * _BT601_LUMA_G + b * _BT601_LUMA_B
         return out.astype(image.dtype, copy=False), True
     if c == 4:
         r = image[..., 0].astype(xp.float64, copy=False)
         g = image[..., 1].astype(xp.float64, copy=False)
         b = image[..., 2].astype(xp.float64, copy=False)
-        out = r * 0.299 + g * 0.587 + b * 0.114
+        out = r * _BT601_LUMA_R + g * _BT601_LUMA_G + b * _BT601_LUMA_B
         return out.astype(image.dtype, copy=False), True
     return image[..., 0], True
 

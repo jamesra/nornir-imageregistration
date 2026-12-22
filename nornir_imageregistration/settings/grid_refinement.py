@@ -16,6 +16,13 @@ from nornir_imageregistration.refine_shared.ring_pose_limits import (
     RING_ANGLE_MAX_DEGREES,
     RING_SCALE_FRACTION_MAX,
 )
+from nornir_imageregistration.refine_shared.finalize import (
+    DEFAULT_FINALIZE_STABILITY_EPSILON_PX,
+    DEFAULT_FINALIZE_STABILITY_PASSES,
+    DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER,
+    DEFAULT_MIN_FINALIZE_PASS,
+)
+from nornir_imageregistration.refine_shared.runtime_config import DEFAULT_ZNCC_PROMINENCE_MIN
 
 try:
     import cupy as cp
@@ -34,9 +41,19 @@ STOS_PEAK_RATIO_EXCLUSION_RADIUS: int = 10
 
 # Lock-candidate ZNCC prominence: (z_peak - median(decoys)) / sigma(decoys). Absolute
 # ZNCC is section-gap dependent (~0.1 for 3-apart pairs, ~0.75 for adjacent); prominence
-# is scale-free. Default 4.0 is a starting bar; calibrate via probe_zncc_prominence on
-# Grid16 Manual pairs before changing.
-STOS_ZNCC_PROMINENCE_MIN: float = 4.0
+# is scale-free. Defined once in refine_shared.runtime_config (PROVISIONAL there).
+STOS_ZNCC_PROMINENCE_MIN: float = DEFAULT_ZNCC_PROMINENCE_MIN
+
+# User-setting defaults of GridRefinement (constructor arguments left as None).
+# Cell size and grid spacing (px) of the refine grid, from the class's first version (75a5b67, 2022-04-28).
+# PROVISIONAL: no measurement recorded; settle with refine_assessment group_scout over Grid16 Manual pairs at
+# neighbouring sizes (lock fraction, residual vs manual).
+DEFAULT_CELL_SIZE_PX: int = 128
+DEFAULT_GRID_SPACING_PX: int = 96
+# Least unmasked fraction of a cell to measure it (60d9533, 2023-01-20, slice-to-slice refinement tuning).
+# PROVISIONAL: no measurement recorded; settle with lock fraction vs mask coverage on masked Grid16 pairs.
+DEFAULT_MIN_UNMASKED_AREA: float = 0.49
+# Finalize / unlock defaults are defined once in refine_shared.finalize (imported above).
 
 
 class GridRefinement:
@@ -198,7 +215,7 @@ class GridRefinement:
             raise ValueError("source_image must be specified")
 
         if cell_size is None:
-            self.cell_size = np.array((128, 128))
+            self.cell_size = np.array((DEFAULT_CELL_SIZE_PX, DEFAULT_CELL_SIZE_PX))
         elif isinstance(cell_size, int):
             self.cell_size = np.array((cell_size, cell_size))
         elif isinstance(cell_size, np.ndarray):
@@ -210,7 +227,7 @@ class GridRefinement:
             raise ValueError(f'cell_size is supposed to be an array with two entries, got: {self.cell_size}')
 
         if grid_spacing is None:
-            self.grid_spacing = np.array((96, 96))
+            self.grid_spacing = np.array((DEFAULT_GRID_SPACING_PX, DEFAULT_GRID_SPACING_PX))
         elif isinstance(grid_spacing, int):
             self.grid_spacing = np.array((grid_spacing, grid_spacing))
         elif isinstance(grid_spacing, np.ndarray):
@@ -255,13 +272,16 @@ class GridRefinement:
             np.max(self.cell_size)) if max_travel_for_finalization is None else max_travel_for_finalization  # type: ignore[arg-type]
         self.max_travel_for_finalization_improvement = float(
             "inf") if max_travel_for_finalization_improvement is None else max_travel_for_finalization_improvement
-        self.min_finalize_pass = 2 if min_finalize_pass is None else int(min_finalize_pass)
+        self.min_finalize_pass = (
+            DEFAULT_MIN_FINALIZE_PASS if min_finalize_pass is None else int(min_finalize_pass))
         self.finalize_stability_passes = (
-            2 if finalize_stability_passes is None else int(finalize_stability_passes))
+            DEFAULT_FINALIZE_STABILITY_PASSES if finalize_stability_passes is None
+            else int(finalize_stability_passes))
         self.finalize_stability_epsilon_px = (
-            0.5 if finalize_stability_epsilon_px is None else float(finalize_stability_epsilon_px))
+            DEFAULT_FINALIZE_STABILITY_EPSILON_PX if finalize_stability_epsilon_px is None
+            else float(finalize_stability_epsilon_px))
         self.finalize_unlock_travel_multiplier = (
-            1.5 if finalize_unlock_travel_multiplier is None
+            DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER if finalize_unlock_travel_multiplier is None
             else float(finalize_unlock_travel_multiplier))
         self.inclusion_travel_multiplier = (
             1.0 if inclusion_travel_multiplier is None else float(inclusion_travel_multiplier))
@@ -269,7 +289,7 @@ class GridRefinement:
         self.anchor_smooth_median_radius = (
             1 if anchor_smooth_median_radius is None else int(anchor_smooth_median_radius))
         self.min_alignment_overlap = 0.5 if min_alignment_overlap is None else min_alignment_overlap
-        self.min_unmasked_area = 0.49 if min_unmasked_area is None else min_unmasked_area
+        self.min_unmasked_area = DEFAULT_MIN_UNMASKED_AREA if min_unmasked_area is None else min_unmasked_area
         self.ring_scale_fraction_max = (
             RING_SCALE_FRACTION_MAX if ring_scale_fraction_max is None
             else float(ring_scale_fraction_max))

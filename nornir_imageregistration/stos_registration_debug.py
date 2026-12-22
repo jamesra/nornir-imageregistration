@@ -29,6 +29,8 @@ from nornir_imageregistration.overlapmasking import GetOverlapMask
 from nornir_imageregistration.settings.stos_brute import SliceToSliceMethod, StosBruteSettings
 from nornir_imageregistration.spatial.rectangle import Rectangle
 from nornir_imageregistration.stos_brute import (
+    LOGPOLAR_PIPELINE_LARGEST_DIMENSION,
+    LOGPOLAR_PIPELINE_MIN_OVERLAP,
     SliceToSliceRigidRegistrationWithPreprocessedImages,
     _fixed_correlation_shape,
 )
@@ -36,8 +38,8 @@ from nornir_imageregistration.transforms.base import IRigidTransform, ITransform
 from nornir_imageregistration.transforms.converters import ConvertTransformToRigidTransform
 from nornir_imageregistration.transforms.factory import LoadTransform
 
-PYRE_LOGPOLAR_LARGEST_DIMENSION: int = 818
-PYRE_LOGPOLAR_MIN_OVERLAP: float = 0.75
+PYRE_LOGPOLAR_LARGEST_DIMENSION: int = LOGPOLAR_PIPELINE_LARGEST_DIMENSION
+PYRE_LOGPOLAR_MIN_OVERLAP: float = LOGPOLAR_PIPELINE_MIN_OVERLAP
 LOCAL_RIGID_HALF_WIDTH_DEG: float = 5.0
 LOCAL_RIGID_STEP_DEG: float = 1.0
 DEFAULT_GRID_REFINE_ITERATIONS: int = 1

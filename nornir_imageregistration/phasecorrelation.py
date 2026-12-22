@@ -48,6 +48,16 @@ except (ModuleNotFoundError, ImportError):
     import nornir_imageregistration.cupy_thunk as cp
     import nornir_imageregistration.cupyx_thunk as cupyx
 
+# Spectral whitening exponent of the phase correlation: the cross-power spectrum is divided by its magnitude to this
+# power (1 = pure phase correlation). Shared by the serial and batched paths (batched_phase_correlation imports it).
+# Value predates 7af443e (2025-02-24, moved here from core) with no recorded measurement.
+# PROVISIONAL: settle with peak_ratio / NCC of mosaic Translate and refine cells at 0.5-1.0 on RC2 0943 and RPC3 0195.
+DEFAULT_CORRELATION_COEFFICIENT = 0.65
+# Cross-power magnitudes at or below this are not whitened (no division by ~0). Shared by the batched path.
+# PROVISIONAL: absolute, so it depends on the input's intensity scale; settle by deriving it from the spectrum
+# (a fraction of its max) or the dtype (np.finfo) and checking peak positions are unchanged on RC2 0943 tiles.
+CROSS_POWER_MAGNITUDE_FLOOR = 1e-5
+
 
 def _xp_1d_to_float_pair(values, xp) -> tuple[float, float]:
     """Export a length-2 vector to Python floats without allocating a NumPy array."""
@@ -377,7 +387,7 @@ def fft_phase_correlation(fft_target: NDArray[Any],
     """
 
     if correlation_coefficient is None:
-        correlation_coefficient = 0.65
+        correlation_coefficient = DEFAULT_CORRELATION_COEFFICIENT
 
     if not (fft_target.shape == fft_source.shape):
         # TODO, we should pad the smaller image in this case to allow the comparison to continue
@@ -406,7 +416,7 @@ def fft_phase_correlation(fft_target: NDArray[Any],
     abs_conj_target_fft = xp.absolute(conj_fft_target)
 
     # Only normalize values above a small threshold to avoid division by zero
-    mask = abs_conj_target_fft > 1e-5
+    mask = abs_conj_target_fft > CROSS_POWER_MAGNITUDE_FLOOR
 
     # The correlation_coefficient controls the type of correlation:
     # - 1.0: Pure phase correlation (normalizes by absolute value)

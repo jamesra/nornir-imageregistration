@@ -9,6 +9,20 @@ from typing import Any
 
 from nornir_imageregistration.env_flags import env_flag, is_falsey, is_truthy
 
+# Refine role-gate defaults, used when the NORNIR_REFINE_* override is unset. Defined here, the lowest
+# refine module, so cell_roles, cell_validity and settings.grid_refinement read one value.
+# Lock-candidate ZNCC prominence, (z_peak - median(decoys)) / sigma(decoys), in decoy-noise units (1c0942c).
+# PROVISIONAL: a starting bar; settle with probe_zncc_prominence over the Grid16 Manual pairs (pass/fail
+# prominence distributions of manual-confirmed cells).
+DEFAULT_ZNCC_PROMINENCE_MIN: float = 4.0
+# Min ROI intensity std for alignable source content (f400b41).
+# PROVISIONAL: settle with the ROI std distribution of resin-only vs tissue cells on Grid16 Manual pairs.
+DEFAULT_LOW_CONTENT_STD_MIN: float = 1e-3
+# Discontinuity detector k and travel multiplier (f400b41).
+# PROVISIONAL: settle with a sweep on pairs with known folds/tears (Grid16 Manual) against false-positive rate.
+DEFAULT_DISCONTINUITY_K: float = 1.5
+DEFAULT_DISCONTINUITY_TRAVEL_MULT: float = 2.5
+
 
 @dataclass(frozen=True)
 class RefineRuntimeConfig:
@@ -91,7 +105,7 @@ class RefineRuntimeConfig:
         # Default ON when unset; only an explicit falsey disables.
         sharp_warps = True if sharp_flag == '' else not is_falsey(sharp_flag)
 
-        disc_k = 1.5
+        disc_k = DEFAULT_DISCONTINUITY_K
         raw_k = os.environ.get('NORNIR_REFINE_DISCONTINUITY_K', '').strip()
         if raw_k:
             try:
@@ -99,7 +113,7 @@ class RefineRuntimeConfig:
             except ValueError:
                 pass
 
-        disc_travel = 2.5
+        disc_travel = DEFAULT_DISCONTINUITY_TRAVEL_MULT
         raw_travel = os.environ.get('NORNIR_REFINE_DISCONTINUITY_TRAVEL_MULT', '').strip()
         if raw_travel:
             try:
@@ -116,9 +130,7 @@ class RefineRuntimeConfig:
             except ValueError:
                 pass
 
-        # Defaults match settings.grid_refinement.STOS_ZNCC_PROMINENCE_MIN
-        # (avoid circular imports).
-        prominence = 4.0
+        prominence = DEFAULT_ZNCC_PROMINENCE_MIN
         raw_prom = os.environ.get('NORNIR_REFINE_ZNCC_PROMINENCE_MIN', '').strip()
         if raw_prom:
             try:
@@ -126,7 +138,7 @@ class RefineRuntimeConfig:
             except ValueError:
                 pass
 
-        low_content_std = 1e-3
+        low_content_std = DEFAULT_LOW_CONTENT_STD_MIN
         raw_std = os.environ.get('NORNIR_REFINE_LOW_CONTENT_STD_MIN', '').strip()
         if raw_std:
             try:

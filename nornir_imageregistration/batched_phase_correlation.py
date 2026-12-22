@@ -31,6 +31,7 @@ from nornir_imageregistration.peak_uniqueness import (
     DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS,
     batched_masked_peak_ratios,
 )
+from nornir_imageregistration.phasecorrelation import CROSS_POWER_MAGNITUDE_FLOOR, DEFAULT_CORRELATION_COEFFICIENT
 
 try:
     import cupy as cp
@@ -38,7 +39,7 @@ except (ModuleNotFoundError, ImportError):
     import nornir_imageregistration.cupy_thunk as cp
 
 
-_DEFAULT_CORRELATION_COEFFICIENT = 0.65
+_DEFAULT_CORRELATION_COEFFICIENT = DEFAULT_CORRELATION_COEFFICIENT
 
 
 def _correlation_work_dtype(*dtypes) -> np.dtype:
@@ -116,7 +117,7 @@ def batched_image_phase_correlation(targets: NDArray[np.floating],
     # below-threshold entries are divided by 1.0 (left unchanged).
     # The one literal must match the working precision: a float64 scalar here promoted
     # denom back to float64 and undid the saving for a float32 stack.
-    denom = xp.where(abs_conj > 1e-5, xp.power(abs_conj, cc),
+    denom = xp.where(abs_conj > CROSS_POWER_MAGNITUDE_FLOOR,xp.power(abs_conj, cc),
                      xp.asarray(1.0, dtype=abs_conj.dtype))
     conj /= denom
     del abs_conj, denom

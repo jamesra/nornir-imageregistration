@@ -41,8 +41,13 @@ from nornir_imageregistration.io_retry import (
 )
 
 CRUSH_VERSION = 1
+#: Quantization step in noise sigmas (stored-data parameter: changing it means a rebuild). Chosen 2026-10-30 (ab03843)
+#: on three 4080^2 uint16 tiles: k = 2.5 keeps 34-39 levels, added RMS error 0.72 sigma (docs/publication_notes.md).
 DEFAULT_CRUSH_K = 2.5
-SIGMA_METHOD = 'haar_hh_mad_center2048'
+#: Side (px) of the centre crop the noise sigma is measured on; part of the recorded SIGMA_METHOD (stored with every
+#: crushed section as CrushSigmaMethod), so it changes only with a new method name (ab03843: ~0.1 s per tile).
+SIGMA_CROP_PX = 2048
+SIGMA_METHOD = f'haar_hh_mad_center{SIGMA_CROP_PX}'
 PNG_TEXT_KEY = 'nornir_crush'
 #: Filter attribute of a section whose tiles were divided by their brightness gain before they were quantized.
 GAIN_FIRST_ATTRIB = 'CrushGainFirst'
@@ -159,7 +164,7 @@ def _center_crop(image: NDArray, crop: int) -> NDArray:
     return image[y0:y0 + h, x0:x0 + w]
 
 
-def estimate_noise_sigma(image: NDArray, crop: int = 2048) -> float:
+def estimate_noise_sigma(image: NDArray, crop: int = SIGMA_CROP_PX) -> float:
     """
     Estimate the pixel noise sigma in counts with the Donoho-Johnstone estimator.
 

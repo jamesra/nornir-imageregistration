@@ -37,7 +37,10 @@ from nornir_imageregistration.refine_shared.peak_ratio_gates import (
     finite_peak_ratio,
     is_ambiguous_peak,
 )
-from nornir_imageregistration.refine_shared.runtime_config import get_runtime_config
+from nornir_imageregistration.refine_shared.runtime_config import (
+    DEFAULT_ZNCC_PROMINENCE_MIN,
+    get_runtime_config,
+)
 
 try:
     import cupy as cp
@@ -48,10 +51,9 @@ except (ModuleNotFoundError, ImportError):
 # Override: NORNIR_REFINE_IDENTITY_ZNCC_MIN.
 DEFAULT_IDENTITY_ZNCC_MIN: float = 0.25
 
-# Default min ZNCC prominence for lock-candidate PC-pass cells.
-# Override: NORNIR_REFINE_ZNCC_PROMINENCE_MIN (unset = this default).
+# DEFAULT_ZNCC_PROMINENCE_MIN (runtime_config): min ZNCC prominence for lock-candidate PC-pass cells.
+# Override: NORNIR_REFINE_ZNCC_PROMINENCE_MIN (unset = that default).
 # Below → IDENTITY_SUSPECT (never lock); at/above → may be LOCKABLE.
-DEFAULT_ZNCC_PROMINENCE_MIN: float = 4.0
 
 # Lock-candidates that clear ZNCC but sit at travel≈0 must also clear this
 # prominence quantile within the lock-cand set (best-effort only).
