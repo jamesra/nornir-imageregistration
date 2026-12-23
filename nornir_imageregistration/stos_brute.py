@@ -2104,7 +2104,7 @@ def _score_one_angle_core(
         source_image=rotated_padded_source,
         target_mean=target_stats.mean,
         source_mean=source_stats.mean,
-        correlation_coefficient=.66,
+        correlation_coefficient=nornir_imageregistration.phasecorrelation.DEFAULT_CORRELATION_COEFFICIENT,
         fft_target=fft_target if use_cached_fft else None)
 
     del rotated_source
