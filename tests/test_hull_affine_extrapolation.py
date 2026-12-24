@@ -84,6 +84,25 @@ class TestHullAffineExtrapolator(_NumpyCase):
         np.testing.assert_allclose(
             hull_extrapolation.forward_extrapolator(mesh)(far), far @ _AFFINE + _OFFSET, atol=1e-2)
 
+    def test_a_sliver_hull_triangle_does_not_throw_points_to_infinity(self):
+        """A control point almost on a hull edge makes a sliver triangle whose own affine is near-singular."""
+        side, spacing, bump = 5, 100.0, 40.0
+        ys, xs = np.meshgrid(np.arange(side) * spacing, np.arange(side) * spacing, indexing='ij')
+        target = np.column_stack((ys.ravel(), xs.ravel()))
+        # Just outside the middle of the y=0 edge: with the edge's two ends it forms a sliver 0.01 px tall,
+        # and its target sits *bump* px away, so that triangle's affine scales by about bump / 0.01.
+        sliver_target = np.array([[-0.01, 1.5 * spacing]])
+        sliver_source = sliver_target + np.array([[-bump, 0.0]])
+        mesh = nornir_imageregistration.transforms.MeshWithRBFFallback(
+            np.hstack((np.vstack((target, sliver_target)), np.vstack((target, sliver_source)))))
+        extrapolate = hull_extrapolation.inverse_extrapolator(mesh)
+
+        beyond = np.array([[-side * spacing, 1.5 * spacing]])  # a mesh width past the sliver edge
+        moved = np.linalg.norm(extrapolate(beyond) - beyond)
+        # The neighbourhood is the identity apart from the one bumped point, so the extrapolation stays within a
+        # few bumps of the identity; the sliver's own affine would move it by about bump / 0.01 * 500 px.
+        self.assertLess(moved, side * bump)
+
     def test_forward_rebuilds_after_points_move(self):
         mesh = _affine_mesh()
         before = hull_extrapolation.forward_extrapolator(mesh)
