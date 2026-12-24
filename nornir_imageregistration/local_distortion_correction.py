@@ -6479,21 +6479,50 @@ def BuildMaskedAlignmentROIs(transform: nornir_imageregistration.ITransform,
     x0, y0 = int(rect.BottomLeft[1]), int(rect.BottomLeft[0])
     width, height = int(rect.Size[1]), int(rect.Size[0])
 
-    def _valid_float(image: NDArray, mask: NDArray[np.bool_] | None) -> NDArray:
-        finite = xp.isfinite(image)
-        valid = finite if mask is None else (_ensure_on_array_module(mask, xp).astype(bool) & finite)
-        return valid.astype(xp.float32)
+    # Validity (finite and unmasked) is computed only on the pixels each ROI reads. A whole-image validity
+    # array costs several full-image passes and ~0.75 GB of temporaries per point (RC2 148-147: 7458x7321
+    # target, 8615x8799 source), which ran pooled Pyre workers out of memory.
+    def _valid(image: NDArray, mask: NDArray[np.bool_] | None) -> NDArray[np.bool_]:
+        image_xp = cp.get_array_module(image)
+        finite = image_xp.isfinite(image)
+        return finite if mask is None else (_ensure_on_array_module(mask, image_xp).astype(bool) & finite)
 
     target_roi = nornir_imageregistration.CropImage(targetImage, x0, y0, width, height, cval=0)
-    target_valid = nornir_imageregistration.CropImage(_valid_float(targetImage, target_mask), x0, y0, width,
-                                                      height, cval=0) >= _MASK_VALID_MIN
+    target_valid = xp.zeros((height, width), dtype=bool)
+    ty0, ty1 = max(y0, 0), min(y0 + height, targetImage.shape[0])
+    tx0, tx1 = max(x0, 0), min(x0 + width, targetImage.shape[1])
+    if ty1 > ty0 and tx1 > tx0:
+        target_valid[ty0 - y0:ty1 - y0, tx0 - x0:tx1 - x0] = _valid(
+            targetImage[ty0:ty1, tx0:tx1], None if target_mask is None else target_mask[ty0:ty1, tx0:tx1])
 
-    source_roi = nornir_imageregistration.assemble.SourceImageToTargetSpace(
-        transform, DataToTransform=sourceImage, output_botleft=rect.BottomLeft, output_area=rect.Size,
-        extrapolate=True, cval=np.nan)
-    source_valid_f = nornir_imageregistration.assemble.SourceImageToTargetSpace(
-        transform, DataToTransform=_valid_float(sourceImage, source_mask), output_botleft=rect.BottomLeft,
-        output_area=rect.Size, extrapolate=True, cval=0.0)
+    assemble = nornir_imageregistration.assemble
+    read_coords, write_coords = assemble.write_to_target_roi_coords(transform, rect.BottomLeft, rect.Size,
+                                                                     extrapolate=True)
+    # The warp runs on the process-wide backend (SourceImageToTargetSpace's rule); crop on that backend too.
+    warp_xp = cp if (nornir_imageregistration.GetActiveComputationLib()
+                     == nornir_imageregistration.ComputationLib.cupy) else np
+    read_coords = _ensure_on_array_module(read_coords, warp_xp)
+    write_coords = _ensure_on_array_module(write_coords, warp_xp)
+    sourceImage = _ensure_on_array_module(sourceImage, warp_xp)
+    if source_mask is not None:
+        source_mask = _ensure_on_array_module(source_mask, warp_xp)
+    gpu_lock = assemble._gpu_warp_lock if warp_xp is cp else contextlib.nullcontext()
+    with gpu_lock:
+        source_roi = assemble._TransformImageUsingCoords(write_coords, read_coords, sourceImage,
+                                                         output_origin=rect.BottomLeft, output_area=rect.Size,
+                                                         cval=np.nan)
+        # The warp crops its source to the window the coordinates read; crop the image and mask to that same
+        # window first, so the validity plane it warps is identical to warping a whole-image one.
+        source_window, window_coords, kept = assemble._CropImageToFitCoords(sourceImage, read_coords, padding=0)
+        if source_window.size == 0:
+            source_valid_f = warp_xp.zeros(tuple(int(v) for v in rect.Size), dtype=warp_xp.float32)
+        else:
+            mask_window = None
+            if source_mask is not None:
+                mask_window, _, _ = assemble._CropImageToFitCoords(source_mask, read_coords, padding=0)
+            source_valid_f = assemble._TransformImageUsingCoords(
+                write_coords[kept], window_coords, _valid(source_window, mask_window).astype(warp_xp.float32),
+                output_origin=rect.BottomLeft, output_area=rect.Size, cval=0.0)
     # SourceImageToTargetSpace follows the process-wide backend, not the input's; bring the two small ROIs
     # back to the target's backend once, here, so the scoring stays on one side.
     source_roi = _ensure_on_array_module(source_roi, xp)
