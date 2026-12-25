@@ -109,8 +109,11 @@ def _MeshTransformToIRToolsString(Transform: IControlPoints, bounds=None) -> str
     # template = " %(mx).10f %(my).10f %(cx).3f %(cy).3f"
     template = " %(mx)s %(my)s %(cx)s %(cy)s"
 
-    width = right - left
-    height = top - bottom
+    # The reader maps a normalized coordinate back with the extents written here, so normalize with exactly those
+    # (after the text rounding). Dividing by an extent one smaller stretched the mapped points on every save.
+    left_text, bottom_text, width_text, height_text = (f"{value:g}" for value in
+                                                       (left, bottom, image_width, image_height))
+    left, bottom, width, height = float(left_text), float(bottom_text), float(width_text), float(height_text)
 
     # One host copy (NumPy scalars keep the arithmetic's dtype); iterating CuPy points
     # read each element from the device.
@@ -121,7 +124,7 @@ def _MeshTransformToIRToolsString(Transform: IControlPoints, bounds=None) -> str
                            'my': float_to_shortest_string((MY - bottom) / height, 10)}
         output.append(pstr)
 
-    output.append(f" fp 8 0 16 16 {left:g} {bottom:g} {image_width:g} {image_height:g} {numPoints:d}")
+    output.append(f" fp 8 0 16 16 {left_text} {bottom_text} {width_text} {height_text} {numPoints:d}")
 
     transform_string = ''.join(output)
 

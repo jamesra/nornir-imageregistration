@@ -35,19 +35,19 @@ def _legacy_grid_points(points) -> str:
 
 
 def _legacy_mesh_string(transform) -> str:
-    """The per-row ``_MeshTransformToIRToolsString`` used before 2026-11-03."""
+    """The per-row ``_MeshTransformToIRToolsString`` used before 2026-11-03, normalized with the written extents."""
     (bottom, left, top, right) = transform.MappedBoundingBox.ToTuple()
     numPoints = transform.points.shape[0]
     output = [f"MeshTransform_double_2_2 vp {numPoints * 4}"]
     template = " %(mx)s %(my)s %(cx)s %(cy)s"
-    width = right - left
-    height = top - bottom
+    extents = [f"{value:g}" for value in (left, bottom, (right - left) + 1, (top - bottom) + 1)]
+    left, bottom, width, height = (float(text) for text in extents)
     for CY, CX, MY, MX in transform.points:
         output.append(template % {'cx': float_to_shortest_string(CX, 3),
                                   'cy': float_to_shortest_string(CY, 3),
                                   'mx': float_to_shortest_string((MX - left) / width, 10),
                                   'my': float_to_shortest_string((MY - bottom) / height, 10)})
-    output.append(f" fp 8 0 16 16 {left:g} {bottom:g} {(right - left) + 1:g} {(top - bottom) + 1:g} {numPoints:d}")
+    output.append(f" fp 8 0 16 16 {' '.join(extents)} {numPoints:d}")
     return ''.join(output)
 
 
