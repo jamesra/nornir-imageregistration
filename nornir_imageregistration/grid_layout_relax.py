@@ -1,8 +1,8 @@
 """Spring-layout relaxation for masked grid control points.
 
 Builds a 4-neighbor mosaic :class:`~nornir_imageregistration.layout.Layout` over
-grid TargetPoints, pins well-masked nodes, and propagates position updates to
-masked (free) neighbors with a visit-once BFS after a seed node moves.
+grid TargetPoints, pins well-masked nodes, and settles the masked (free) nodes
+connected to a moved seed at spring equilibrium.
 """
 
 from __future__ import annotations
@@ -18,10 +18,6 @@ from nornir_imageregistration.layout import Layout
 from nornir_imageregistration.grid_subdivision import (
     classify_fixed_grid_points,
 )
-
-# How often the BFS wave reports partial TargetPoints (free nodes relaxed).
-DEFAULT_PROGRESS_EVERY = 8
-
 
 def _index_to_row_col(index: int, cols: int) -> tuple[int, int]:
     return int(index // cols), int(index % cols)
@@ -195,20 +191,19 @@ def propagate_masked_grid_positions(
         layout: Layout | None = None,
         *,
         should_cancel: Callable[[], bool] | None = None,
-        on_progress: Callable[[NDArray[np.floating]], None] | None = None,
-        progress_every: int = DEFAULT_PROGRESS_EVERY,
 ) -> NDArray[np.floating]:
-    """BFS-relax free neighbors of *seed_indices* once each; return new TargetPoints.
+    """Settle the free nodes reachable from *seed_indices* at spring equilibrium; return new TargetPoints.
 
-    Fixed nodes never move. Free nodes with no fixed neighbor in the connected
-    component are left unchanged when they have no spring pull from a moved seed
-    path (they may still move if an upstream free node moved). Nodes that are
-    free but never reached from a seed are unchanged.
+    Fixed nodes and seeds hold their positions. Every free node connected to a seed through
+    free nodes moves to where its springs balance: for each free node i,
+    sum_j w_ij * (p_j - p_i - rest_ij) = 0 over its 4-neighbours j, with the rest offsets of
+    :func:`set_local_similarity_rest_offsets`. That is the stable state repeated
+    :meth:`Layout.RelaxNode` sweeps converge to, solved in one sparse linear solve, so one
+    request leaves nothing for a second one to move. Free nodes not connected to a seed are
+    unchanged.
 
-    Cooperative cancel: when *should_cancel* returns True, the wave stops and
-    returns the partial positions computed so far (after one progress flush).
-    *on_progress* is invoked every *progress_every* free nodes relaxed so a
-    UI thread can commit intermediate TargetPoints before a cancel.
+    Cooperative cancel: when *should_cancel* returns True before the solve, the input
+    positions are returned unchanged.
     """
     points = np.asarray(target_points, dtype=np.float64).copy()
     fixed = np.asarray(fixed_mask, dtype=bool)
@@ -221,60 +216,63 @@ def propagate_masked_grid_positions(
     if not np.any(~fixed):
         return points
 
-    seeds = [int(i) for i in seed_indices if 0 <= int(i) < n]
+    seeds = sorted({int(i) for i in seed_indices if 0 <= int(i) < n})
     if not seeds:
+        return points
+
+    pinned = fixed.copy()
+    pinned[seeds] = True
+
+    # Free nodes reachable from a seed through free nodes.
+    reached = np.zeros(n, dtype=bool)
+    queue: deque[int] = deque(seeds)
+    while queue:
+        node_id = queue.popleft()
+        for neighbor in four_adjacent_indices(node_id, rows, cols):
+            if not pinned[neighbor] and not reached[neighbor]:
+                reached[neighbor] = True
+                queue.append(neighbor)
+    if not np.any(reached):
+        return points
+    if should_cancel is not None and should_cancel():
         return points
 
     if layout is None:
         layout = create_grid_spacing_layout(points, grid_dims, grid_spacing)
     else:
         sync_layout_positions(layout, points)
-
     set_local_similarity_rest_offsets(layout, points, fixed, grid_dims, grid_spacing)
 
-    # Seeds already hold their updated positions in *points* / layout.
-    # Mark them visited so a later free neighbor does not re-relax a seed.
-    visited: set[int] = set(seeds)
-    for seed in seeds:
-        layout.nodes[seed].Position = points[seed].copy()
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.linalg import spsolve
 
-    queue: deque[int] = deque()
-
-    for seed in seeds:
-        for neighbor in four_adjacent_indices(seed, rows, cols):
-            if not fixed[neighbor] and neighbor not in visited:
-                queue.append(neighbor)
-
-    since_progress = 0
-    progress_stride = max(1, int(progress_every))
-
-    def _emit_progress() -> None:
-        if on_progress is not None:
-            on_progress(points.copy())
-
-    while queue:
-        if should_cancel is not None and should_cancel():
-            if since_progress > 0:
-                _emit_progress()
-            break
-        node_id = queue.popleft()
-        if node_id in visited or fixed[node_id]:
-            continue
-        visited.add(node_id)
-        Layout.RelaxNode(layout, node_id, vector_scalar=1.0)
-        points[node_id] = layout.nodes[node_id].Position.copy()
-        since_progress += 1
-        if since_progress >= progress_stride:
-            _emit_progress()
-            since_progress = 0
-        for neighbor in four_adjacent_indices(node_id, rows, cols):
-            if not fixed[neighbor] and neighbor not in visited:
-                queue.append(neighbor)
-
-    # Fixed rows stay identical to input (already copied).
-    for i in range(n):
-        if fixed[i]:
-            points[i] = np.asarray(target_points[i], dtype=np.float64)
+    unknowns = np.flatnonzero(reached)
+    column = np.full(n, -1, dtype=np.int64)
+    column[unknowns] = np.arange(unknowns.size)
+    a_rows: list[int] = []
+    a_cols: list[int] = []
+    a_vals: list[float] = []
+    rhs = np.zeros((unknowns.size, 2), dtype=np.float64)
+    for k, i in enumerate(unknowns):
+        offsets = layout.nodes[int(i)].OffsetArray  # rows of [neighbour ID, rest y, rest x, weight]
+        total_weight = 0.0
+        for neighbor_id, rest_y, rest_x, weight in offsets:
+            j = int(neighbor_id)
+            total_weight += weight
+            rhs[k] -= weight * np.array((rest_y, rest_x))
+            if reached[j]:
+                a_rows.append(k)
+                a_cols.append(int(column[j]))
+                a_vals.append(-weight)
+            else:
+                # A pinned neighbour, or a free one cut off from the seeds, keeps its position.
+                rhs[k] += weight * points[j]
+        a_rows.append(k)
+        a_cols.append(k)
+        a_vals.append(total_weight)
+    system = coo_matrix((a_vals, (a_rows, a_cols)), shape=(unknowns.size, unknowns.size)).tocsr()
+    solved = spsolve(system, rhs)
+    points[unknowns] = np.asarray(solved, dtype=np.float64).reshape(unknowns.size, 2)
     return points
 
 

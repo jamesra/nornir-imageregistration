@@ -150,22 +150,53 @@ class TestGridLayoutRelax(unittest.TestCase):
         # Free center should have moved toward resolving tension with seed 1
         self.assertFalse(np.allclose(updated[4], points[4]))
 
-    def test_visit_once_chain(self) -> None:
+    def test_chain_follows_moved_anchor_exactly(self) -> None:
         rows, cols = 1, 4
         spacing = 10.0
         points = self._identity_lattice(rows, cols, spacing)
-        # indices 0 fixed, 1-3 free; move seed 0
+        # indices 0 fixed, 1-3 free; move seed 0. No fixed-fixed pair, so the rests are the
+        # grid spacing and equilibrium is the whole chain shifted with its anchor.
         fixed = np.array([True, False, False, False])
         points[0, 1] += 8.0
         updated = propagate_masked_grid_positions(
             points, fixed, seed_indices=[0],
             grid_dims=(rows, cols), grid_spacing=(spacing, spacing))
-        # Every free node should have been pulled at least once along the chain
-        self.assertGreater(updated[1, 1], points[1, 1])
-        self.assertGreater(updated[2, 1], points[2, 1])
-        self.assertGreater(updated[3, 1], points[3, 1])
-        # Seed (fixed) stays put
-        np.testing.assert_allclose(updated[0], points[0])
+        expected = self._identity_lattice(rows, cols, spacing)
+        expected[:, 1] += 8.0
+        np.testing.assert_allclose(updated, expected, atol=1e-9)
+
+    def test_solve_is_the_state_repeated_relax_sweeps_converge_to(self) -> None:
+        """One call lands where Gauss-Seidel RelaxNode sweeps end, so a second call moves nothing."""
+        rows, cols = 9, 9
+        spacing = 10.0
+        points = self._identity_lattice(rows, cols, spacing)
+        fixed = np.zeros(rows * cols, dtype=bool)
+        block = [r * cols + c for r in range(3, 6) for c in range(3, 6)]
+        fixed[block] = True
+        rng = np.random.default_rng(1)
+        points[block] += rng.normal(scale=2.0, size=(len(block), 2))  # a warped fixed interior
+        points[~fixed] += rng.normal(scale=3.0, size=(int((~fixed).sum()), 2))
+        seeds = [int(i) for i in np.flatnonzero(fixed)]
+
+        solved = propagate_masked_grid_positions(
+            points, fixed, seed_indices=seeds, grid_dims=(rows, cols), grid_spacing=(spacing, spacing))
+
+        # Independent route: the spring step itself, swept until nothing moves.
+        layout = create_grid_spacing_layout(points, (rows, cols), (spacing, spacing))
+        set_local_similarity_rest_offsets(layout, points, fixed, (rows, cols), (spacing, spacing))
+        swept = points.copy()
+        for _ in range(5000):
+            moved = 0.0
+            for i in np.flatnonzero(~fixed):
+                moved = max(moved, float(np.linalg.norm(Layout.RelaxNode(layout, int(i), vector_scalar=1.0))))
+                swept[i] = layout.nodes[int(i)].Position
+            if moved < 1e-10:
+                break
+        np.testing.assert_allclose(solved, swept, atol=1e-6)
+
+        again = propagate_masked_grid_positions(
+            solved, fixed, seed_indices=seeds, grid_dims=(rows, cols), grid_spacing=(spacing, spacing))
+        np.testing.assert_allclose(again, solved, atol=1e-9)
 
     def test_no_fixed_anchors_leaves_seed_unchanged(self) -> None:
         rows, cols = 2, 2
@@ -183,37 +214,20 @@ class TestGridLayoutRelax(unittest.TestCase):
         # Neighbors of the seed do move
         self.assertFalse(np.allclose(updated[1], original[1]))
 
-    def test_progress_every_n_and_cancel_keeps_partial(self) -> None:
+    def test_cancel_before_the_solve_returns_the_input(self) -> None:
         rows, cols = 1, 12
         spacing = 10.0
         points = self._identity_lattice(rows, cols, spacing)
         fixed = np.zeros(rows * cols, dtype=bool)
         fixed[0] = True
         points[0, 1] += 5.0
-        seen: list[int] = []
-
-        def on_progress(partial: np.ndarray) -> None:
-            seen.append(int(np.count_nonzero(~np.isclose(partial, points))))
-
-        cancel_after = {"n": 0}
-
-        def should_cancel() -> bool:
-            cancel_after["n"] += 1
-            return cancel_after["n"] > 5
-
         updated = propagate_masked_grid_positions(
             points, fixed, seed_indices=[0],
             grid_dims=(rows, cols), grid_spacing=(spacing, spacing),
-            should_cancel=should_cancel,
-            on_progress=on_progress,
-            progress_every=2,
-        )
-        self.assertGreaterEqual(len(seen), 1)
-        # Cancelled mid-wave: not all free nodes necessarily moved, but some did.
-        self.assertFalse(np.allclose(updated, points))
-        # Progress callbacks used stride 2; cancel after 5 loop iterations ⇒ few posts.
-        self.assertLessEqual(len(seen), 6)
+            should_cancel=lambda: True)
+        np.testing.assert_array_equal(updated, points)
 
+    def test_all_fixed_returns_the_input(self) -> None:
         rows, cols = 2, 2
         points = self._identity_lattice(rows, cols)
         fixed = np.ones(rows * cols, dtype=bool)
