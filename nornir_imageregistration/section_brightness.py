@@ -13,8 +13,9 @@ with James 2026-12-27 on real RC2-v2 and RC3-v2 sections; the measurements are i
    the same change.
 3. **Touch-up** (:meth:`SectionBrightness.touch_up`): the tilt still visible in the overlaps after steps 1 and 2.
 
-Areas without tissue are left out (:func:`blank_areas`), and a tile with nothing to measure follows its neighbours. Brightness is relative to the tile with the strongest signal (:meth:`SectionBrightness.anchor`): dimmer
-tiles are scaled up to it, and it is not scaled down (James, 2026-12-27).
+Areas without tissue are left out (:func:`blank_areas`), and so are overlaps where the film moved between the two tiles.
+A tile with nothing to measure follows its neighbours. Brightness is relative to the tile with the strongest signal
+(:meth:`SectionBrightness.anchor`): dimmer tiles are scaled up to it, and it is not scaled down (James, 2026-12-27).
 
 All measurements use tiles reduced to about :data:`REDUCED_LONG_SIDE` pixels (:func:`reduce_tile`), so a section is
 held in memory at 64 KB a tile. Host-only: NumPy and SciPy.
@@ -28,15 +29,17 @@ from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 from scipy.ndimage import binary_dilation, uniform_filter
 from scipy.sparse import coo_matrix, csr_matrix, diags, identity
+from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import spsolve
 
 from nornir_imageregistration import tile_gains, tile_shading
 
 #: Version of the method; part of the import's cache, so a changed method is solved again.
-METHOD_VERSION = 1
+METHOD_VERSION = 2
 #: Long side of the reduced tiles, pixels: the reduction every test section was measured at (4096 px tiles, 32:1).
 REDUCED_LONG_SIDE = 128
 #: Fewest pixels, and smallest valid part, of an overlap that is measured (as ``tile_gains.strip_statistic``).
@@ -52,6 +55,15 @@ MIN_WINDOW_TILES, MIN_FIT_TILES = 25, 20
 TOUCH_UP_SIGMA_TILES = 40
 #: Fewest overlaps near a tile, in capture time, for the touch-up to say anything about it. PROVISIONAL.
 MIN_TOUCH_UP_OVERLAPS = 20
+#: Largest stage error between two tiles, reduced pixels, that the search for the same picture allows for.
+#: 1 to 4 give the same result on 22 RC2-v2 and RC3-v2 sections and three simulated tears (2026-12-28).
+SAME_PICTURE_SHIFT = 2
+#: An overlap shows the same picture when it correlates better than this percentage of unrelated strips of the section
+#: (one-sided 1% level: a section has a dozen or so overlaps where the film moved, and none should pass by chance).
+UNRELATED_PERCENTILE = 99
+#: Weight, relative to a confirmed overlap, of an unusual one that does not show the same picture twice: it decides only
+#: where no confirmed overlap does. PROVISIONAL: compare 0.03, 0.1 and 0.3 over the RC2-v2 test sections.
+DOUBTFUL_WEIGHT = 0.1
 #: Texture (standard deviation over median) below this fraction of the median tile's is blank resin. Measured on 22
 #: sections: resin is under 0.1 of it, tissue over 0.3 (``.cursor/issue-handoff/brightness_test.py``).
 FLAT_TEXTURE_FRACTION = 0.25
@@ -72,7 +84,7 @@ MAD_TO_SIGMA = 1.4826
 MIN_OVERLAP_SIGMA, MIN_TILE_SIGMA = 0.002, 0.005
 #: Weight, relative to an overlap, of the tie between tiles captured one after the other: only bridges gaps.
 CAPTURE_TIE_WEIGHT = 1e-3
-#: Reweighting passes of the beam solve (converged well before on every test section).
+#: Reweighting passes of each beam solve (converged well before on every test section).
 HUBER_PASSES = 30
 #: A correction may raise the mean overlap mismatch by at most this many percentage points (James's rule for shading and
 #: gain corrections, 2026-12-17). The 95th percentile gets the same margin: in a section that is even but for a few dim
@@ -86,6 +98,8 @@ class Overlap(NamedTuple):
     tile_j: int
     direction: str
     log_ratio: float
+    weight: float = 1.0  # in the beam solve; :data:`DOUBTFUL_WEIGHT` when the film may have moved between the tiles
+    bare: bool = False  # bare resin in both tiles
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,10 +107,12 @@ class BrightnessSolution:
     """What to divide each tile by: ``gains[t]`` times its shade map ``shading[t]`` (``tile_shading`` coefficients)."""
     gains: dict[int, float]
     shading: dict[int, tuple[float, ...]]
-    #: Median and 95th percentile brightness difference between neighbours in their overlap, percent.
+    #: Median and 95th percentile brightness difference between neighbours in their overlap, percent. Bare resin is left
+    #: out of both, and so are overlaps that show other content in the two tiles (``contradicting`` counts those).
     mismatch_before: tuple[float, float]
     mismatch_after: tuple[float, float]
     overlaps: int
+    contradicting: int
     #: Tiles without a usable overlap, which follow their neighbours.
     unmeasured: tuple[int, ...]
     #: False when the correction did not improve the overlaps and every tile is left as captured.
@@ -158,6 +174,18 @@ def blank_areas(tiles: NDArray, near: NDArray) -> BlankAreas:
     return BlankAreas(*(binary_dilation(m, margin) for m in (unlit, black, hole)), binary_dilation(bright, wide))
 
 
+def best_correlation(a: NDArray, b: NDArray) -> float:
+    """Largest correlation of the middle of ``a`` with ``b`` over shifts of up to :data:`SAME_PICTURE_SHIFT`; 0 for strips
+    too small to shift."""
+    middle = a[SAME_PICTURE_SHIFT:-SAME_PICTURE_SHIFT, SAME_PICTURE_SHIFT:-SAME_PICTURE_SHIFT]
+    if middle.size < MIN_STRIP_PIXELS:
+        return 0.0
+    windows = sliding_window_view(b, middle.shape).reshape(-1, middle.size)
+    windows, wanted = windows - windows.mean(1, keepdims=True), middle.ravel() - middle.mean()
+    norm = np.sqrt((windows ** 2).sum(1) * (wanted @ wanted))
+    return float(np.max(np.where(norm > 0, windows @ wanted / np.where(norm > 0, norm, 1), 0)))
+
+
 def agreed(a: NDArray, b: NDArray) -> NDArray:
     """The change two log brightnesses both show: the smaller where their signs match, else none."""
     return np.where(np.sign(a) == np.sign(b), np.sign(a) * np.minimum(np.abs(a), np.abs(b)), 0.0)
@@ -200,9 +228,11 @@ class SectionBrightness:
     y: NDArray
     column: NDArray
     capture_pass: NDArray
+    contradicting: frozenset[tuple[int, int]]  # tile pairs whose overlap the beam solve dropped
 
     def __init__(self, tiles: NDArray, placements: Sequence[tile_gains.TilePlacement], factor: float) -> None:
         self.placements, self.factor, self.n = placements, factor, len(placements)
+        self.contradicting = frozenset()
         self.x = np.array([p.x for p in placements])
         self.y = np.array([p.y for p in placements])
         height, width = placements[0].height, placements[0].width
@@ -223,7 +253,36 @@ class SectionBrightness:
         by_number = dict(enumerate(placements))
         self._strips = [(i, j, direction, *slices) for i, j, direction in tile_gains.neighbour_pairs(by_number)
                         if (slices := tile_gains._strip_slices(by_number[i], by_number[j], factor, STRIP_INSET))]
+        self._same = self._show_the_same(tiles)
+        self._bare = np.array([blank.resin[i][in_i].mean() > 0.5 and blank.resin[j][in_j].mean() > 0.5
+                               for i, j, _, in_i, in_j in self._strips], dtype=bool)
         self._terms = np.stack([tile_shading.evaluate(row, *tiles.shape[1:]) for row in np.eye(len(tile_shading.TERMS))])
+
+    def _show_the_same(self, tiles: NDArray) -> NDArray:
+        """
+        Which overlaps show the same picture in both tiles.
+
+        Film that tears or moves during the capture puts tissue beside a hole in the next column of tiles: the same
+        place, other content, and a brightness difference that is not the beam's. Unrelated strips of the section itself
+        (each overlap's first tile against the second tile of an overlap elsewhere) show what chance gives.
+        """
+        log = np.log(np.maximum(np.where(np.isfinite(tiles), tiles, np.nanmedian(tiles)), 1))
+        same = np.zeros(len(self._strips), dtype=bool)
+        for direction in (tile_gains.LEFT_RIGHT, tile_gains.TOP_BOTTOM):
+            members = [k for k, strip in enumerate(self._strips) if strip[2] == direction]
+            if len(members) < 2:
+                same[members] = True  # nothing to compare with
+                continue
+            elsewhere = np.roll(members, len(members) // 2)
+            found, chance = np.zeros(len(members)), np.zeros(len(members))
+            for n, (k, other) in enumerate(zip(members, elsewhere)):
+                i, j, _, in_i, in_j = self._strips[k]
+                a = log[i][in_i]
+                for out, b in ((found, log[j][in_j]), (chance, log[self._strips[other][1]][self._strips[other][4]])):
+                    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+                    out[n] = best_correlation(a[:h, :w], b[:h, :w])
+            same[members] = found > np.percentile(chance, UNRELATED_PERCENTILE)
+        return same
 
     def overlaps(self, field: NDArray | None = None) -> list[Overlap]:
         """
@@ -232,10 +291,11 @@ class SectionBrightness:
         The two tiles are compared pixel by pixel and the median ratio is taken, so the edge of a tear or a dark cell
         in the strip, a little displaced between the tiles, spoils a few pixels and not the measurement. Pixels black in
         both are a tear and are left out; black in one only, that tile was exposed too dim, which is measured.
+        Overlaps where the film may have moved between the tiles are weighted by :meth:`_trust`.
         """
         tiles = np.log(self.lit if field is None else self.lit / field)
-        out = []
-        for i, j, direction, in_i, in_j in self._strips:
+        out, strips = [], []
+        for k, (i, j, direction, in_i, in_j) in enumerate(self._strips):
             a, b = tiles[i][in_i], tiles[j][in_j]
             h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
             a, b = a[:h, :w], b[:h, :w]
@@ -244,8 +304,32 @@ class SectionBrightness:
             count = int(valid.sum())
             if count < max(MIN_STRIP_PIXELS, MIN_STRIP_VALID * valid.size):
                 continue
-            out.append(Overlap(i, j, direction, float(np.median(b[valid] - a[valid]))))
-        return out
+            out.append(Overlap(i, j, direction, float(np.median(b[valid] - a[valid])), bare=bool(self._bare[k])))
+            strips.append(k)
+        return [m._replace(weight=float(w)) for m, w in zip(out, self._trust(out, np.array(strips, dtype=int))) if w > 0]
+
+    def _trust(self, overlaps: Sequence[Overlap], strips: NDArray) -> NDArray:
+        """
+        The weight of each overlap: less for one that differs more than the confirmed ones do and does not show the same
+        picture twice.
+
+        That happens when the film moved between the tiles. A small move leaves like tissue in the overlap, which still
+        measures the beam (RC3 360); a tear can put other tissue there, which does not (RC2 1132). Such an overlap
+        therefore gives way to the confirmed ones, and :meth:`_solve` drops it when it contradicts them. Bare resin has
+        no picture: there a difference beyond the usual range is taken for a hole in the film, weight 0.
+        """
+        same, bare = self._same[strips], self._bare[strips]
+        ratio, direction = np.array([m.log_ratio for m in overlaps]), np.array([m.direction for m in overlaps])
+        weight = np.ones(len(ratio))
+        for d in (tile_gains.LEFT_RIGHT, tile_gains.TOP_BOTTOM):
+            confirmed = same & (direction == d)
+            if not confirmed.any():
+                continue
+            middle = float(np.median(ratio[confirmed]))
+            sigma = max(MAD_TO_SIGMA * float(np.median(np.abs(ratio[confirmed] - middle))), MIN_OVERLAP_SIGMA)
+            doubtful = (direction == d) & ~same & (np.abs(ratio - middle) > OUTLIER_SIGMAS * sigma)
+            weight[doubtful] = np.where(bare[doubtful], 0.0, DOUBTFUL_WEIGHT)
+        return weight
 
     def _fit(self, members: NDArray, level: NDArray) -> NDArray | None:
         """Shade coefficients of some tiles, or None when too few are pure tissue."""
@@ -293,8 +377,12 @@ class SectionBrightness:
         return np.tensordot(coefficients, self._terms, 1)
 
     def _solve(self, overlaps: Sequence[Overlap]) -> NDArray:
-        """Log brightness of each tile from the overlaps alone (Huber weights: a disagreeing overlap keeps its pull, so
-        error spreads out instead of gathering in a line)."""
+        """
+        Log brightness of each tile from the overlaps alone.
+
+        Huber weights: a disagreeing overlap keeps its pull, so error spreads out instead of gathering in a line. One
+        that still disagrees by more than the overlaps differ at all is no measurement error but other content: it is dropped, and the rest solved again.
+        """
         def difference(i: NDArray, j: NDArray) -> csr_matrix:
             rows = np.arange(len(i))
             return coo_matrix((np.r_[np.ones(len(i)), -np.ones(len(i))], (np.r_[rows, rows], np.r_[j, i])),
@@ -304,12 +392,20 @@ class SectionBrightness:
         pairs = difference(np.array([m.tile_i for m in overlaps]), np.array([m.tile_j for m in overlaps]))
         tie = difference(np.arange(self.n - 1), np.arange(1, self.n))
         base = CAPTURE_TIE_WEIGHT * tie.T @ tie + 1e-9 * identity(self.n)  # the last only fixes the free constant
-        weight, solved = np.ones(len(ratio)), np.zeros(self.n)
-        for _ in range(HUBER_PASSES):
+        trust = np.array([m.weight for m in overlaps])
+        weight, solved, used = trust, np.zeros(self.n), np.ones(len(ratio), dtype=bool)
+        middle = float(np.median(ratio))
+        most = OUTLIER_SIGMAS * max(MAD_TO_SIGMA * float(np.median(np.abs(ratio - middle))), MIN_OVERLAP_SIGMA)
+        for step in range(2 * HUBER_PASSES):
             solved = spsolve((pairs.T @ diags(weight) @ pairs + base).tocsc(), pairs.T @ (weight * ratio))
             residual = np.abs(pairs @ solved - ratio)
             sigma = max(MAD_TO_SIGMA * float(np.median(residual)), MIN_OVERLAP_SIGMA)
-            weight = np.minimum(1.0, OUTLIER_SIGMAS * sigma / np.maximum(residual, 1e-9))
+            if step == HUBER_PASSES - 1:
+                used = residual <= most
+                if used.all():
+                    break
+            weight = trust * used * np.minimum(1.0, OUTLIER_SIGMAS * sigma / np.maximum(residual, 1e-9))
+        self.contradicting = frozenset((m.tile_i, m.tile_j) for m, u in zip(overlaps, used) if not u)
         return solved - np.median(solved)
 
     def own_brightness(self, field: NDArray) -> NDArray:
@@ -330,32 +426,73 @@ class SectionBrightness:
         off = np.array([own[k] - np.median(own[near[k] & tissue]) if tissue[k] else np.nan for k in range(self.n)])
         spread = MAD_TO_SIGMA * float(np.nanmedian(np.abs(off - np.nanmedian(off))))
         tissue &= np.abs(off) < OUTLIER_SIGMAS * max(spread, MIN_TILE_SIGMA)  # leaves out holes and resin
+        piece = self._pieces(own - solved, tissue)
+        tissue &= piece >= 0
+        overall, kept = solved.copy(), np.zeros(self.n)
+        for members in (piece == p for p in np.unique(piece[tissue])):  # each piece as a whole, then within it
+            whole, own_whole = np.median(solved[members]), np.median(own[members])
+            kept[members] = agreed(whole, own_whole) - whole
+            solved[members] -= whole
+            own[members] -= own_whole
         own = np.where(tissue, own, 0.0)
-        weight = np.exp(-0.5 * (distance / (AGREEMENT_PITCHES * pitch)) ** 2) * tissue
+        apart = tissue[:, None] & (piece[:, None] != piece)
+        if not tissue.any():
+            return overall
+        # a tile that lies on no piece follows the nearest: the reach grows with the distance
+        reach = np.maximum(AGREEMENT_PITCHES * pitch, distance[:, tissue].min(1, keepdims=True))
+        weight = np.exp(-0.5 * (distance / reach) ** 2) * tissue * ~apart
         total = weight.sum(1)
-        total = np.where(total > 1e-6, total, np.inf)
-        in_time = self._change_over_time(solved, own, tissue)
+        in_time = self._change_over_time(solved, own, tissue * ~apart)
         smooth, own_smooth = weight @ (solved - in_time) / total, weight @ (own - in_time * tissue) / total
-        out = solved + weight @ (agreed(smooth, own_smooth) - smooth) / total
+        out = overall + weight @ (kept + agreed(smooth, own_smooth) - smooth) / total
         linked = self.linked(overlaps)
+        bare = np.isnan(self.own_brightness(field)) & linked
+        if bare.any():  # no tissue at all: the level of the nearest tissue, and what the overlaps show locally
+            local = np.exp(-0.5 * (distance[bare][:, bare] / (AGREEMENT_PITCHES * pitch)) ** 2)
+            out[bare] = (weight[bare] @ out) / total[bare] + overall[bare] - local @ overall[bare] / local.sum(1)
         for k in np.flatnonzero(~linked):  # nothing measured: as its neighbours
             reach = max(AGREEMENT_PITCHES * pitch, float(distance[k][linked].min()))
             by_distance = np.exp(-0.5 * (distance[k] / reach) ** 2) * linked
             out[k] = by_distance @ out / by_distance.sum()
         return out
 
-    def _change_over_time(self, solved: NDArray, own: NDArray, tissue: NDArray) -> NDArray:
-        """The change over capture time, within a pass and smoothed over a column of tiles, that both show."""
+    def _pieces(self, unexplained: NDArray, tissue: NDArray) -> NDArray:
+        """
+        The piece of tissue each tile lies on; -1 for tiles on none.
+
+        ``unexplained`` is each tile's own log brightness less the overlaps'. Within a piece it changes little from tile
+        to tile; across a tear it can jump, as when the film on one side is folded double (RC2 1132), and the tiles of
+        one side then say nothing about the beam on the other.
+        """
+        touching = (self.distance <= AGREEMENT_PITCHES * self.pitch) & tissue & tissue[:, None]
+        i, j = np.nonzero(np.triu(touching, 1))
+        step = np.abs(unexplained[i] - unexplained[j])
+        if not step.size:
+            return np.where(tissue, 0, -1)
+        joined = step <= OUTLIER_SIGMAS * max(MAD_TO_SIGMA * float(np.median(step)), MIN_TILE_SIGMA)
+        i, j = i[joined], j[joined]
+        piece = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (self.n, self.n)), directed=False)[1]
+        size = np.bincount(piece)
+        large = size >= min(MIN_WINDOW_TILES, size.max())  # smaller ones are odd tiles inside a piece
+        return np.where(tissue & large[piece], piece, -1)
+
+    def _change_over_time(self, solved: NDArray, own: NDArray, counts: NDArray) -> NDArray:
+        """The change over capture time, within a pass and smoothed over a column of tiles, that both show.
+        ``counts[k, j]``: tile j says something about tile k."""
         t = np.arange(self.n)
         column = float(np.median(np.unique(self.column, return_counts=True)[1]))
         weight = np.exp(-0.5 * ((t[:, None] - t) / column) ** 2) * (self.capture_pass[:, None] == self.capture_pass)
-        weight = weight * tissue
+        weight = weight * counts
         weight /= np.maximum(weight.sum(1, keepdims=True), 1e-9)
         return agreed(weight @ solved, weight @ own)
 
     def linked(self, overlaps: Sequence[Overlap]) -> NDArray:
         """Which tiles have a usable overlap."""
         return np.isin(np.arange(self.n), [k for m in overlaps for k in (m.tile_i, m.tile_j)])
+
+    def on_tissue(self, overlaps: Sequence[Overlap]) -> list[Overlap]:
+        """The overlaps that show how even the tissue is: not bare resin, nor other content in the two tiles."""
+        return [m for m in overlaps if not m.bare and (m.tile_i, m.tile_j) not in self.contradicting]
 
     def touch_up(self, overlaps: Sequence[Overlap], brightness: NDArray) -> NDArray:
         """Step 3: log shade maps left in the overlaps after ``brightness``: the median tilt around each tile's
@@ -420,7 +557,7 @@ def solve(tiles: Mapping[int, NDArray], placements: Mapping[int, tile_gains.Tile
     usual = max(set(shapes), key=shapes.count) if shapes else None
     ids = [t for t, shape in zip(numbers, shapes) if shape == usual]
     gains, shades = dict.fromkeys(numbers, 1.0), dict.fromkeys(numbers, flat)
-    none = BrightnessSolution(gains, shades, (0.0, 0.0), (0.0, 0.0), 0, tuple(numbers), True)
+    none = BrightnessSolution(gains, shades, (0.0, 0.0), (0.0, 0.0), 0, 0, tuple(numbers), True)
     if len(ids) < 2:
         return none
     stack = np.stack([tiles[t] for t in ids])
@@ -432,25 +569,26 @@ def solve(tiles: Mapping[int, NDArray], placements: Mapping[int, tile_gains.Tile
         captured = section.overlaps()
         if not captured:
             return none
-        before = _mismatch(captured, np.zeros(section.n))
         shade = section.shading()
         field = section.fields(shade)
         shaded = section.overlaps(field)
         if not shaded:
             return none
         brightness = section.beam(field, shaded)
-        field = field * np.exp(section.touch_up(shaded, brightness))
+        field = field * np.exp(section.touch_up([m for m in section.on_tissue(shaded) if m.weight == 1], brightness))
         shade = section.coefficients(field)
         field = section.fields(shade)
-        final = section.overlaps(field)
+        captured, final = section.on_tissue(captured), section.on_tissue(section.overlaps(field))
+        before = _mismatch(captured, np.zeros(section.n))
         after = _mismatch(final, brightness)
         linked = section.linked(shaded)
         unmeasured = tuple(ids[k] for k in np.flatnonzero(~linked)) + tuple(t for t in numbers if t not in set(ids))
         anchor = section.anchor(field, brightness, linked)
-    accepted = bool(np.isfinite(brightness).all() and math.isfinite(anchor) and field.min() > 0 and after.size
+    accepted = bool(before.size and np.isfinite(brightness).all() and math.isfinite(anchor) and field.min() > 0 and after.size
                     and after.mean() <= before.mean() + ACCEPT_MARGIN_PERCENT
                     and np.percentile(after, 95) <= np.percentile(before, 95) + ACCEPT_MARGIN_PERCENT)
     if accepted:
         gains.update({t: float(g) for t, g in zip(ids, np.exp(brightness - anchor))})
         shades.update({t: tuple(float(c) for c in row) for t, row in zip(ids, shade)})
-    return BrightnessSolution(gains, shades, _summary(before), _summary(after), len(final), unmeasured, accepted)
+    return BrightnessSolution(gains, shades, _summary(before), _summary(after), len(final),
+                              len(section.contradicting), unmeasured, accepted)

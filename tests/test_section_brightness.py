@@ -153,6 +153,48 @@ class TestAreasWithoutTissue:
         assert unevenness(c, result) < TOLERANCE
 
 
+class TestFilmThatMovedDuringTheCapture:
+    """The next column of tiles shows another place than its overlap with the last one says."""
+
+    @staticmethod
+    def _tear(c: Capture, below: NDArray, moved_from: int = 7, rows: int = 14) -> NDArray:
+        """From a column on, put ``below`` under a black gap that runs across the tiles. Returns the untouched tiles."""
+        untouched = np.ones(len(c.tiles), dtype=bool)
+        for t, p in c.placements.items():
+            x, y = round(p.x / FACTOR), round(p.y / FACTOR)
+            if x < moved_from * STEP:
+                continue
+            yy, xx = np.mgrid[y:y + SIDE, x:x + SIDE]
+            edge = rows * STEP * 0.7 - (xx - moved_from * STEP) * 0.6
+            piece, gap = yy > edge, (yy > edge) & (yy < edge + SIDE / 2)
+            other = below[y:y + SIDE, x:x + SIDE] * c.light[t]
+            c.tiles[t] = np.where(gap, 0.08 * TISSUE_COUNTS, np.where(piece, other, c.tiles[t])).astype(np.float32)
+            c.tissue[t] &= ~piece
+            untouched[t] = not piece.any()
+        return untouched
+
+    @pytest.mark.parametrize('level', [0.25, 0.6, 3.0])
+    def test_other_content_does_not_pull_its_neighbours(self, level: float) -> None:
+        """RC2 1132: dark film beyond a tear, with no true overlap to the tiles captured before the film moved."""
+        c = capture(beam=drift(196))
+        rng = np.random.default_rng(5)
+        self._tear(c, TISSUE_COUNTS * level * np.exp(rng.normal(0, 0.06, (14 * STEP + SIDE, 14 * STEP + SIDE))))
+        result = section_brightness.solve(c.tiles, c.placements, FACTOR)
+        assert result.accepted
+        assert unevenness(c, result) < TOLERANCE
+
+    def test_exposure_change_is_corrected_although_the_film_drifted(self) -> None:
+        """RC3 360: the overlaps do not match, but show like tissue, and the tiles beyond were exposed dimmer."""
+        beam = np.ones(196)
+        beam[7 * 14:] = 0.7
+        c, elsewhere = capture(beam=beam), capture(beam=beam, seed=9)
+        for t in range(7 * 14, 196):
+            c.tiles[t] = elsewhere.tiles[t]
+        result = section_brightness.solve(c.tiles, c.placements, FACTOR)
+        assert result.accepted
+        assert unevenness(c, result) < TOLERANCE
+
+
 class TestSmallAndOddInputs:
     """Sections the solve cannot measure are left as captured."""
 
@@ -170,7 +212,7 @@ class TestSmallAndOddInputs:
         c = capture(columns, rows, beam=beam)
         result = section_brightness.solve(c.tiles, c.placements, FACTOR)
         before = section_brightness.BrightnessSolution(
-            dict.fromkeys(c.tiles, 1.0), dict.fromkeys(c.tiles, (1.0, 0, 0, 0, 0, 0)), (0, 0), (0, 0), 0, (), True)
+            dict.fromkeys(c.tiles, 1.0), dict.fromkeys(c.tiles, (1.0, 0, 0, 0, 0, 0)), (0, 0), (0, 0), 0, 0, (), True)
         assert np.isfinite(list(result.gains.values())).all()
         assert unevenness(c, result) <= unevenness(c, before) + TOLERANCE
 
