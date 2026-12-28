@@ -98,7 +98,7 @@ class TestWindowFilterCache(unittest.TestCase):
         cache = self._cache(dtype=np.float32)
         shape = (5, 9)
         with mock.patch('nornir_imageregistration.image_filter_cache.os.replace',
-                        side_effect=PermissionError("in use")):
+                        side_effect=OSError("disk full")):
             arr = cache.GetOrCreate(shape)
         self.assertEqual(arr.shape, shape)
         self.assertEqual(os.listdir(cache.cache_dir), [])
