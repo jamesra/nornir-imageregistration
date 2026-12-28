@@ -8,7 +8,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import functools
-from numpy._typing._array_like import NDArray
+from numpy.typing import NDArray
 from numpy import floating
 import os
 import threading

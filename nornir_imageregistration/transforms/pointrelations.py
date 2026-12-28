@@ -1,7 +1,7 @@
 import enum
 
 import numpy as np
-from numpy._typing import NDArray
+from numpy.typing import NDArray
 
 from nornir_imageregistration import cupy_thunk as cp
 
