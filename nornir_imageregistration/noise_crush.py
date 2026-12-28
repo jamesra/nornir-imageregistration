@@ -55,6 +55,11 @@ GAIN_FIRST_ATTRIB = 'CrushGainFirst'
 #: already are gain-corrected counts.  (``gain`` is a different key: TileGains' correction still to be applied.)
 IMPORT_GAIN_KEY = 'import_gain'
 IMPORT_GAIN_CORRECTED_KEY = 'import_gain_corrected'
+#: The tile's own shade field (``tile_shading`` coefficients) it was divided by before the crush. Diagnostic, like the
+#: import gain: readers do not apply it.
+IMPORT_SHADING_KEY = 'import_shading'
+#: Filter attribute: every tile was divided by its own shade field before the crush, so no field is applied on reading.
+SHADE_FIRST_ATTRIB = 'CrushShadeFirst'
 #: A tile with a solved gain below this has essentially no beam: it is flagged, not amplified (its noise would be).
 MIN_CORRECTABLE_GAIN = 0.05
 # zlib level for crushed tiles only (uncrushed images keep their own settings).
@@ -250,11 +255,14 @@ def make_crush_params(sigma: float, section_max: float, source_dtype: DTypeLike,
                        source_dtype=np.dtype(source_dtype).name)
 
 
-def gain_corrected_counts(image: NDArray, gain: float) -> NDArray:
-    """Raw counts divided by the tile's brightness *gain* (float64 for wide sources, else float32)."""
+def gain_corrected_counts(image: NDArray, gain: float, shading: Sequence[float] | None = None) -> NDArray:
+    """Raw counts divided by the tile's brightness *gain* and shade field (float64 for wide sources, else float32)."""
     values = np.asarray(image)
     working = np.float64 if values.dtype.itemsize > 2 else np.float32
-    return values.astype(working) / working(gain)
+    out = values.astype(working) / working(gain)
+    if shading is not None:
+        tile_shading.divide_by_field(out, shading)
+    return out
 
 
 def source_clip_value(dtype: DTypeLike) -> int | None:
@@ -272,7 +280,7 @@ def clipped_fraction(image: NDArray) -> float:
     return float(np.count_nonzero(values == clip)) / values.size
 
 
-def crush(image: NDArray, params: CrushParams, gain: float = 1.0) -> NDArray:
+def crush(image: NDArray, params: CrushParams, gain: float = 1.0, shading: Sequence[float] | None = None) -> NDArray:
     """
     Quantize raw counts to codes; values outside ``[offset, offset + max_code * step]`` are clipped.
 
@@ -282,13 +290,14 @@ def crush(image: NDArray, params: CrushParams, gain: float = 1.0) -> NDArray:
     dividing it by each tile's gain gave every tile's overexposed film a different level (RC3 1606 striped). It keeps
     the code of the clip value, the same in every tile, and no divided pixel codes above it: nothing is brighter than
     what the camera saturates at (RC3 1606: near-clipped film divided by gains of about 0.5 ramped past the clip).
+    *shading*, the tile's own shade field (``section_brightness``), is divided out with the gain.
     """
-    if gain == 1.0:
+    if gain == 1.0 and shading is None:
         shifted = np.asarray(image).astype(np.int64) - params.offset
         np.clip(shifted, 0, None, out=shifted)
         codes = shifted // params.step
     else:
-        shifted = gain_corrected_counts(image, gain)
+        shifted = gain_corrected_counts(image, gain, shading)
         shifted -= params.offset
         np.clip(shifted, 0, None, out=shifted)
         codes = np.floor(shifted / params.step).astype(np.int64)
@@ -469,18 +478,22 @@ def shrink_crushed_file(source_path: str, target_path: str, scale: float, source
     write_with_io_retry(target_path, lambda path: save_crushed_png(path, shrunk, target, chunk_text, shade_text))
 
 
-def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corrected: bool = True) -> str:
+def crush_chunk_text(params: CrushParams, solved_gain: float | None = None, corrected: bool = True,
+                     shading: Sequence[float] | None = None) -> str:
     """
     JSON of a tile's ``nornir_crush`` chunk: the section parameters, plus a gain-first tile's own diagnostics.
 
     *solved_gain* is the brightness gain measured from the overlaps before the crush.  *corrected* is False when the
-    tile was too dim to amplify (see ``MIN_CORRECTABLE_GAIN``) and was quantized as it was captured.
+    tile was too dim to amplify (see ``MIN_CORRECTABLE_GAIN``) and was quantized as it was captured. *shading* is the
+    shade field the tile was divided by.
     """
     if solved_gain is None:
         return params.to_json()
     values = dataclasses.asdict(params)
     values[IMPORT_GAIN_KEY] = round(float(solved_gain), 6)
     values[IMPORT_GAIN_CORRECTED_KEY] = bool(corrected)
+    if shading is not None:
+        values[IMPORT_SHADING_KEY] = [round(float(c), 6) for c in shading]
     return json.dumps(values, sort_keys=True)
 
 
@@ -638,25 +651,27 @@ class CrushTileStats:
 
 def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, flip: bool = False,
                        gain: float = 1.0, solved_gain: float | None = None,
-                       shade_text: str | None = None) -> CrushTileStats:
+                       shade_text: str | None = None, shading: Sequence[float] | None = None) -> CrushTileStats:
     """
     Crush one source tile file into a target PNG and return the tile's code histogram and clip counts.
 
     Top-level and picklable so process pools can run it. ``flip`` mirrors rows,
     matching ``Flip`` in ``ConvertImagesInDict`` (``xp.flip(image, 0)``).  ``gain`` is the divisor applied before
     quantizing; ``solved_gain`` (gain-first imports) is recorded in the tile's chunk. ``shade_text``, the section's
-    ``nornir_shade`` chunk (``tile_shading.ShadeChunk``), is written with the tile when given.
+    ``nornir_shade`` chunk (``tile_shading.ShadeChunk``), is written with the tile when given. ``shading``, the tile's
+    own shade field, is divided out before quantizing.
     """
     image = load_raw_tile(source_path)
     if flip:
         image = np.flip(image, 0)
 
     os.makedirs(os.path.dirname(target_path) or '.', exist_ok=True)
-    codes = crush(image, params, gain)
+    codes = crush(image, params, gain, shading)
     save_crushed_png(target_path, codes, params,
-                     None if solved_gain is None else crush_chunk_text(params, solved_gain, gain == solved_gain),
+                     None if solved_gain is None else crush_chunk_text(params, solved_gain, gain == solved_gain, shading),
                      shade_text)
-    shifted = (np.asarray(image).astype(np.int64) if gain == 1.0 else gain_corrected_counts(image, gain)) - params.offset
+    shifted = (np.asarray(image).astype(np.int64) if gain == 1.0 and shading is None
+               else gain_corrected_counts(image, gain, shading)) - params.offset
     return CrushTileStats(code_histogram=np.bincount(codes.ravel(), minlength=params.max_code + 1),
                           clipped_high=int(np.count_nonzero(shifted >= (params.max_code + 1) * params.step)),
                           clipped_low=int(np.count_nonzero(shifted < 0)))

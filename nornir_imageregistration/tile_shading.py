@@ -45,7 +45,7 @@ import hashlib
 import json
 import math
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -326,6 +326,17 @@ def evaluate(coefficients: Iterable[float], height: int, width: int) -> NDArray:
     for (i, j), coefficient in zip(TERMS, c):
         out += coefficient * (x ** i) * (y ** j)
     return out
+
+
+def divide_by_field(values: NDArray, coefficients: Sequence[float]) -> None:
+    """Divide a floating-point tile by its own shade field, in place and row by row, so no second full-size array."""
+    c = dict(zip(TERMS, coefficients))
+    height, width = values.shape
+    x = _axis(width)
+    level_row = c[0, 0] + c[1, 0] * x + c[2, 0] * x * x
+    tilt = c[0, 1] + c[1, 1] * x
+    for row, y in zip(values, _axis(height)):
+        row /= (level_row + tilt * y + c[0, 2] * y * y).astype(values.dtype)
 
 
 @functools.lru_cache(maxsize=4)
