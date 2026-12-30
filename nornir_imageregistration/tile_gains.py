@@ -134,7 +134,9 @@ def neighbour_pairs(placements: Mapping[int, TilePlacement], min_side_overlap: f
         return []
     origin = np.array([[placements[t].y, placements[t].x] for t in ids])
     size = np.array([[placements[t].height, placements[t].width] for t in ids])
-    reach = float(size.max()) * 1.5
+    # Search window along x: two tiles can overlap only when their x origins differ by less than the wider one's
+    # width, so the widest tile is the exact reach (the earlier 1.5 x the largest side found the same pairs).
+    reach = float(size[:, 1].max())
     order = np.argsort(origin[:, 1])
     xs = origin[order, 1]
     pairs: list[tuple[int, int, str]] = []

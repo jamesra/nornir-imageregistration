@@ -1,4 +1,5 @@
 """Per-tile brightness gains (nornir_imageregistration.tile_gains) on synthetic sections with known gains."""
+import itertools
 import os
 import unittest
 
@@ -434,6 +435,25 @@ class TestStampGainPng(unittest.TestCase):
             Image.fromarray(codes).save(plain)
             self.assertIsNone(tile_gains.read_gain_png(plain))  # legacy tile: no chunk
             self.assertFalse(tile_gains.stamp_gain_png(plain, 1.1))
+
+
+class TestNeighbourPairsSearchReach(unittest.TestCase):
+    """The x search window (the widest tile) finds exactly the pairs an all-pairs scan finds."""
+
+    def test_matches_all_pairs_scan(self):
+        rng = np.random.default_rng(20261230)
+        for trial in range(20):
+            placements = {}
+            for t in range(40):
+                h, w = rng.uniform(200, 1200, 2)
+                placements[t] = TilePlacement(y=float(rng.uniform(0, 4000)), x=float(rng.uniform(0, 4000)),
+                                              height=float(h), width=float(w))
+            found = set(tile_gains.neighbour_pairs(placements))
+            # Independent calculation: every pair on its own, so no search window is involved.
+            brute = set()
+            for (a, pa), (b, pb) in itertools.combinations(sorted(placements.items()), 2):
+                brute.update(tile_gains.neighbour_pairs({a: pa, b: pb}))
+            self.assertEqual(found, brute, f'trial {trial}')
 
 
 if __name__ == '__main__':
