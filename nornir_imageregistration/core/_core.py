@@ -2939,6 +2939,18 @@ def EnsureMatchingImageMaskShape(image: NDArray, mask: NDArray) -> tuple[NDArray
     return image[:common_h, :common_w], mask[:common_h, :common_w]
 
 
+# Continuous min- or max-valued regions larger than this fraction of the image are left out of registration (mosaic
+# Translate overlaps, refine and StosBrute through ImagePermutationHelper). CreateExtremaMask's own default (0.001)
+# applies only to direct callers.
+# PROVISIONAL. A cutoff derived from each image's extrema-blob sizes (Tukey far-out fence, Q3 + 3 IQR; q002324,
+# 2026-12-30) was measured and not adopted: the fence falls at 1-37 px, so it masks hundreds of noise blobs (up to
+# 23% of a section image against 15%). Mosaic Translate on RPC3 0601 (131 tiles, ds4) improved slightly (overlap NCC
+# median 0.678 -> 0.680, p5 0.409 -> 0.424; tiles moved median 1.4 px, max 17 px), but refine on the 23 RC2 fixtures
+# (cell 256/192) changed 19 pairs with mean pair ZNCC -0.0016, 792-791 0.049 -> 0.013, and 848-847 and 704-702 farther
+# from gold. Settle with a size cutoff tied to the registration window (cell or overlap area), measured the same way.
+EXTREMA_MASK_SIZE_CUTOFF_FRACTION: float = 0.01
+
+
 def CreateExtremaMask(image: np.ndarray, mask: np.ndarray | None = None, size_cutoff=0.001, minima=None, maxima=None):
     """
     Returns a mask for features above a set size that are at max or min pixel value

@@ -1320,7 +1320,7 @@ def __get_overlapping_image(imageparam,
     # box, load that in, mask it, and then expand the boundaries a second time for the remaining area.
     # masked_fraction = 0
     if mask_extrema:
-        extremaMask = nornir_imageregistration.CreateExtremaMask(image, size_cutoff=0.01)
+        extremaMask = nornir_imageregistration.CreateExtremaMask(image, size_cutoff=nornir_imageregistration.EXTREMA_MASK_SIZE_CUTOFF_FRACTION)
 
     cropped = nornir_imageregistration.CropImage(image,
                                                  Xo=int(scaled_rect.BottomLeft[1]),
@@ -1378,7 +1378,7 @@ def _overlap_region_with_validity(image: NDArray, overlapping_rect, excess_scala
     region = image[y0:y1, x0:x1].astype(np.float32, copy=True)
     xp = cp.get_array_module(region)
     if mask_extrema and region.size:
-        valid = xp.asarray(nornir_imageregistration.CreateExtremaMask(image, size_cutoff=0.01)[y0:y1, x0:x1],
+        valid = xp.asarray(nornir_imageregistration.CreateExtremaMask(image, size_cutoff=nornir_imageregistration.EXTREMA_MASK_SIZE_CUTOFF_FRACTION)[y0:y1, x0:x1],
                            dtype=bool)
     else:
         valid = xp.ones(region.shape, dtype=bool)

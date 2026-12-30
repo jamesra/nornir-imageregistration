@@ -103,7 +103,7 @@ class ImagePermutationHelper:
 
         extrema_pixels: int
         if extrema_mask_size_cuttoff is None:
-            extrema_mask_size_cuttoff = 0.01
+            extrema_mask_size_cuttoff = nornir_imageregistration.EXTREMA_MASK_SIZE_CUTOFF_FRACTION
 
         if isinstance(extrema_mask_size_cuttoff, np.ndarray):
             extrema_pixels = int(np.prod(extrema_mask_size_cuttoff))
