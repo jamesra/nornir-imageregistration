@@ -117,6 +117,9 @@ class BrightnessSolution:
     unmeasured: tuple[int, ...]
     #: False when the correction did not improve the overlaps and every tile is left as captured.
     accepted: bool
+    #: Each measured tile's areas without tissue (:attr:`SectionBrightness.blank`), at the reduced resolution: True where
+    #: a reduced pixel is unlit film, a tear or fold, or bare resin. Tiles that were not measured have none.
+    blank: Mapping[int, NDArray] = dataclasses.field(default_factory=dict)
 
 
 def reduction_factor(height: float, width: float) -> int:
@@ -217,6 +220,7 @@ class SectionBrightness:
     """
     tiles: NDArray  # tissue only
     lit: NDArray  # all but unlit film
+    blank: NDArray  # bool, per reduced pixel: no tissue (unlit film, tear or fold, bare resin)
     black: NDArray  # pixels that are a tear or fold where an overlapping tile is black too
     distance: NDArray  # between tiles, full-resolution pixels
     pitch: float
@@ -242,6 +246,7 @@ class SectionBrightness:
         blank = blank_areas(tiles, self.near)
         self.lit, self.black = np.where(blank.unlit, np.nan, tiles).astype(np.float64), blank.black
         self.tiles = np.where(blank.hole | blank.resin, np.nan, self.lit)
+        self.blank = blank.unlit | blank.black | blank.hole | blank.resin
         pitch_x, pitch_y = _pitch(self.x, width), _pitch(self.y, height)
         columns = np.round((self.x - self.x.min()) / pitch_x), np.round((self.y - self.y.min()) / pitch_y)
         passes = [_capture_passes(c) for c in columns]
@@ -566,6 +571,8 @@ def solve(tiles: Mapping[int, NDArray], placements: Mapping[int, tile_gains.Tile
         if not np.isfinite(stack).any():
             return none
         section = SectionBrightness(stack, [placements[t] for t in ids], factor)
+        blank = {t: section.blank[k] for k, t in enumerate(ids)}
+        none = dataclasses.replace(none, blank=blank)
         captured = section.overlaps()
         if not captured:
             return none
@@ -591,4 +598,4 @@ def solve(tiles: Mapping[int, NDArray], placements: Mapping[int, tile_gains.Tile
         gains.update({t: float(g) for t, g in zip(ids, np.exp(brightness - anchor))})
         shades.update({t: tuple(float(c) for c in row) for t, row in zip(ids, shade)})
     return BrightnessSolution(gains, shades, _summary(before), _summary(after), len(final),
-                              len(section.contradicting), unmeasured, accepted)
+                              len(section.contradicting), unmeasured, accepted, blank)

@@ -660,11 +660,36 @@ class CrushTileStats:
     code_histogram: NDArray  # count of pixels per code, length max_code + 1
     clipped_high: int  # raw values above the top code (stored as max_code)
     clipped_low: int  # raw values below the offset (stored as 0)
+    #: Count per code of the tile's tissue pixels only (outside its blank mask), None when the tile had no mask.
+    tissue_histogram: NDArray | None = None
+
+
+def expand_block_mask(blank: NDArray, factor: int, shape: tuple[int, ...]) -> NDArray:
+    """
+    Full-resolution mask of an image of ``shape`` from a mask of its ``factor`` x ``factor`` blocks.
+
+    Pixel (y, x) takes block (y // factor, x // factor); pixels past the last whole block (the remainder that
+    ``section_brightness.reduce_tile`` leaves out) take the last block of their row or column.
+    """
+    blank = np.asarray(blank, dtype=bool)
+    rows = np.minimum(np.arange(shape[0]) // factor, blank.shape[0] - 1)
+    columns = np.minimum(np.arange(shape[1]) // factor, blank.shape[1] - 1)
+    return blank[np.ix_(rows, columns)]
+
+
+def tissue_code_histogram(codes: NDArray, params: CrushParams, blank: NDArray | None,
+                          blank_factor: int) -> NDArray | None:
+    """Count per code of the pixels outside ``blank`` (a block mask, ``expand_block_mask``); None without a mask."""
+    if blank is None:
+        return None
+    keep = ~expand_block_mask(blank, blank_factor, codes.shape)
+    return np.bincount(np.asarray(codes)[keep].ravel(), minlength=params.max_code + 1)
 
 
 def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, flip: bool = False,
                        gain: float = 1.0, solved_gain: float | None = None,
-                       shade_text: str | None = None, shading: Sequence[float] | None = None) -> CrushTileStats:
+                       shade_text: str | None = None, shading: Sequence[float] | None = None,
+                       blank: NDArray | None = None, blank_factor: int = 1) -> CrushTileStats:
     """
     Crush one source tile file into a target PNG and return the tile's code histogram and clip counts.
 
@@ -672,7 +697,9 @@ def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, 
     matching ``Flip`` in ``ConvertImagesInDict`` (``xp.flip(image, 0)``).  ``gain`` is the divisor applied before
     quantizing; ``solved_gain`` (gain-first imports) is recorded in the tile's chunk. ``shade_text``, the section's
     ``nornir_shade`` chunk (``tile_shading.ShadeChunk``), is written with the tile when given. ``shading``, the tile's
-    own shade field, is divided out before quantizing.
+    own shade field, is divided out before quantizing. ``blank`` is the tile's block mask of areas without tissue
+    (``section_brightness``, ``blank_factor`` pixels per block, same orientation as the flipped tile); with it the
+    stats also hold the tissue-only histogram.
     """
     image = load_raw_tile(source_path)
     if flip:
@@ -687,7 +714,8 @@ def crush_tile_to_file(source_path: str, target_path: str, params: CrushParams, 
                else gain_corrected_counts(image, gain, shading)) - params.offset
     return CrushTileStats(code_histogram=np.bincount(codes.ravel(), minlength=params.max_code + 1),
                           clipped_high=int(np.count_nonzero(shifted >= (params.max_code + 1) * params.step)),
-                          clipped_low=int(np.count_nonzero(shifted < 0)))
+                          clipped_low=int(np.count_nonzero(shifted < 0)),
+                          tissue_histogram=tissue_code_histogram(codes, params, blank, blank_factor))
 
 
 def codes_from_unit_image(image: NDArray, params: CrushParams) -> NDArray:

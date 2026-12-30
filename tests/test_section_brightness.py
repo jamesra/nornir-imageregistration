@@ -153,6 +153,30 @@ class TestAreasWithoutTissue:
         assert unevenness(c, result) < TOLERANCE
 
 
+class TestBlankMasks:
+    """The solve returns each tile's areas without tissue, which the import leaves out of the display range."""
+
+    def test_resin_is_blank_and_tissue_is_not(self) -> None:
+        c = capture(beam=drift(196), resin_columns=(5, 9))
+        result = section_brightness.solve(c.tiles, c.placements, FACTOR)
+        assert set(result.blank) == set(c.tiles)
+        blank = np.stack([result.blank[t] for t in c.tiles])
+        assert blank.shape == c.tissue.shape
+        # Bare resin is found; the mask's margin (FLAT_WINDOW, and a wider one for resin) reaches into tissue beside it.
+        assert blank[~c.tissue].mean() > 0.95
+        assert blank[c.tissue].mean() < 0.2
+
+    def test_tissue_only_section_has_little_blank(self) -> None:
+        c = capture(beam=drift(196))
+        result = section_brightness.solve(c.tiles, c.placements, FACTOR)
+        assert np.mean([result.blank[t].mean() for t in c.tiles]) < 0.01
+
+    def test_masks_come_back_when_the_solve_is_not_used(self) -> None:
+        c = capture(columns=2, rows=1)
+        result = section_brightness.solve(c.tiles, c.placements, FACTOR)
+        assert set(result.blank) == set(c.tiles)
+
+
 class TestFilmThatMovedDuringTheCapture:
     """The next column of tiles shows another place than its overlap with the last one says."""
 

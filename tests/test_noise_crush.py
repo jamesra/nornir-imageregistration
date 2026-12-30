@@ -174,5 +174,46 @@ class TestCrushedPng(unittest.TestCase):
             np.testing.assert_array_equal(noise_crush.load_raw_tile(target), noise_crush.crush(converted, params))
 
 
+
+class TestTissueHistogram(unittest.TestCase):
+    """The tissue-only histogram leaves out the pixels a tile's blank mask covers (``section_brightness`` blocks)."""
+
+    def test_expand_block_mask_maps_each_pixel_to_its_block(self) -> None:
+        blank = np.array([[True, False], [False, False]])
+        full = noise_crush.expand_block_mask(blank, 4, (10, 9))  # remainder rows 8-9 and column 8 take the last block
+        self.assertEqual(full.shape, (10, 9))
+        self.assertTrue(full[:4, :4].all())
+        self.assertFalse(full[4:, :].any())
+        self.assertFalse(full[:, 4:].any())
+
+    def test_tissue_histogram_leaves_out_masked_pixels(self) -> None:
+        params = CrushParams(k=2.5, step=100, sigma=40.0, offset=0, bits=8, source_dtype='uint16')
+        codes = np.full((8, 8), 30, dtype=np.uint8)
+        codes[:4, :] = 90  # bright film in the top two blocks of rows
+        blank = np.array([[True, True], [False, False]])
+        tissue = noise_crush.tissue_code_histogram(codes, params, blank, 4)
+        self.assertEqual(int(tissue[90]), 0)
+        self.assertEqual(int(tissue[30]), 32)
+        self.assertIsNone(noise_crush.tissue_code_histogram(codes, params, None, 4))
+
+    def test_tile_file_mask_is_in_the_flipped_orientation(self) -> None:
+        """The mask is measured on the tile as the import reads it (flipped): the bright film is found where it lands."""
+        raw = np.full((16, 16), 3000, dtype=np.uint16)
+        raw[:4, :] = 12000  # bright film in the top rows of the file: the bottom rows after the flip
+        params = noise_crush.make_crush_params(40.0, 16000, np.uint16)
+        film_code = int(noise_crush.crush(np.array([[12000]], dtype=np.uint16), params)[0, 0])
+        blank = np.zeros((4, 4), dtype=bool)
+        blank[-1, :] = True  # the last row of 4 x 4 blocks of the flipped tile
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, 'source.tif')
+            Image.fromarray(raw).save(source)
+            stats = noise_crush.crush_tile_to_file(source, os.path.join(tmp, 't.png'), params, flip=True,
+                                                   blank=blank, blank_factor=4)
+        self.assertEqual(int(stats.code_histogram[film_code]), 64)
+        self.assertIsNotNone(stats.tissue_histogram)
+        self.assertEqual(int(stats.tissue_histogram[film_code]), 0)
+        self.assertEqual(int(stats.tissue_histogram.sum()), 16 * 16 - 64)
+
+
 if __name__ == '__main__':
     unittest.main()
