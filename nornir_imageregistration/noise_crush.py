@@ -315,12 +315,13 @@ def uncrush(codes: NDArray, params: CrushParams, dtype: Any = np.float32) -> NDA
     return (np.asarray(codes).astype(np.float64) * params.step + params.step / 2.0 + params.offset).astype(dtype)
 
 
-def level_code_range(params: CrushParams, code_histogram: NDArray) -> tuple[int, int] | None:
+def measured_code_counts(params: CrushParams, code_histogram: NDArray) -> NDArray | None:
     """
-    Level-1 codes at the ``LEVEL_RANGE_FRACTIONS`` (p0.1, p99.9) of a section's code histogram, or None when empty.
+    A copy of a section's code histogram (float64) holding only measured pixels, or None when it has under 3 bins.
 
     Bin 0 (the empty section edge and everything clipped below the offset), the top code (everything clipped above
-    it) and the code of the camera's clip value are left out: they hold clipped pixels, not measured tissue.
+    it) and the code of the camera's clip value are zeroed: they hold clipped pixels, not measured tissue, so a hole
+    or a saturated area larger than a range cutoff fraction would otherwise set the range.
     """
     counts = np.array(code_histogram, dtype=np.float64)
     if counts.size < 3:
@@ -332,6 +333,18 @@ def level_code_range(params: CrushParams, code_histogram: NDArray) -> tuple[int,
         clip_code = int(max(0, clip - params.offset) // params.step)
         if 0 < clip_code < counts.size:
             counts[clip_code] = 0
+    return counts
+
+
+def level_code_range(params: CrushParams, code_histogram: NDArray) -> tuple[int, int] | None:
+    """
+    Level-1 codes at the ``LEVEL_RANGE_FRACTIONS`` (p0.1, p99.9) of a section's code histogram, or None when empty.
+
+    Only measured pixels count (:func:`measured_code_counts`).
+    """
+    counts = measured_code_counts(params, code_histogram)
+    if counts is None:
+        return None
     total = float(counts.sum())
     if total <= 0:
         return None
