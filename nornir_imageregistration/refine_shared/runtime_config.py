@@ -15,7 +15,12 @@ from nornir_imageregistration.env_flags import env_flag, is_falsey, is_truthy
 # PROVISIONAL: a starting bar; settle with probe_zncc_prominence over the Grid16 Manual pairs (pass/fail
 # prominence distributions of manual-confirmed cells).
 DEFAULT_ZNCC_PROMINENCE_MIN: float = 4.0
-# Min ROI intensity std for alignable source content (f400b41).
+# Min ROI intensity std for alignable source content (f400b41). In practice it rejects only constant cells: on the
+# 23 RC2 refine fixtures (16-bit, 0-65535; std of each 256 px lattice cell of control and mapped, 2026-12-30) every cell had
+# std 0 or std >= 625 (section tissue std 7658-19203, median 9953), and on 8-bit tiles (0-255) a 256 px cell with one
+# pixel one level off already has std 0.0039. A value derived from the section's tissue std (q002324) would need a
+# per-section value carried to the six places that compare a cell std with this floor; that change waits for a
+# design decision, so the fixed value stays.
 # PROVISIONAL: settle with the ROI std distribution of resin-only vs tissue cells on Grid16 Manual pairs.
 DEFAULT_LOW_CONTENT_STD_MIN: float = 1e-3
 # Discontinuity detector k and travel multiplier (f400b41).
