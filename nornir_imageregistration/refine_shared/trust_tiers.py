@@ -56,6 +56,17 @@ def is_unique_peak(record: object, *, peak_ratio_min: float = PEAK_RATIO_MIN) ->
     return ratio is not None and float(ratio) >= float(peak_ratio_min)
 
 
+def cell_half_size_px(cell_size: object) -> float:
+    """Half the smaller side of the refine cell (px): the agreement radius of a cell with no lock support.
+
+    A provisional peak farther than half a cell from its locked neighbours points into another cell, so the radius
+    follows the cell the run measures with. Grid16 production (Pipelines.xml ``-CellArea`` 256) gives 128 px; the
+    64 px that ``assign_trust_tiers`` used as a default equals this at the library's 128 px cell
+    (``settings.grid_refinement.DEFAULT_CELL_SIZE_PX``), and production always passed the derived value.
+    """
+    return float(np.min(np.asarray(cell_size, dtype=np.float64))) * 0.5
+
+
 def agreement_tolerance(
         *,
         n_locks_within_two_hops: int,
@@ -182,7 +193,7 @@ def assign_trust_tiers(
         locked_ids: set[tuple[int, int]] | None = None,
         zncc_pass_ids: set[tuple[int, int]] | None = None,
         max_travel: float = 2.0,
-        cell_half_size: float = 64.0,
+        cell_half_size: float,
         peak_ratio_min: float = PEAK_RATIO_MIN,
         converged_ids: set[tuple[int, int]] | None = None,
 ) -> dict[tuple[int, int], TrustTier]:

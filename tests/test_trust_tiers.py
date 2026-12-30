@@ -12,12 +12,14 @@ from nornir_imageregistration.refine_shared.trust_tiers import (
     LOCK_FRAC_TRIGGER,
     TrustTier,
     assign_trust_tiers,
+    cell_half_size_px,
     demote_disagreeing,
     find_unique_clusters,
     low_lock_quality_flag,
     mesh_records_from_tiers,
     trusted_set_snapshot,
 )
+from nornir_imageregistration.settings.grid_refinement import DEFAULT_CELL_SIZE_PX
 
 
 def _rec(
@@ -194,6 +196,16 @@ class TestTrustTiers(unittest.TestCase):
         )
         self.assertEqual(tiers[(0, 0)], TrustTier.LOCKED)
         self.assertEqual(tiers[(0, 2)], TrustTier.PROVISIONAL)
+
+
+class TestCellHalfSize(unittest.TestCase):
+    def test_half_the_smaller_side(self) -> None:
+        self.assertEqual(cell_half_size_px((256, 256)), 128.0)
+        self.assertEqual(cell_half_size_px((128, 256)), 64.0)
+
+    def test_default_cell_reproduces_old_default(self) -> None:
+        """64 px, the old assign_trust_tiers default, is half the library's default cell."""
+        self.assertEqual(cell_half_size_px((DEFAULT_CELL_SIZE_PX, DEFAULT_CELL_SIZE_PX)), 64.0)
 
 
 if __name__ == '__main__':

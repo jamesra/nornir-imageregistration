@@ -111,6 +111,7 @@ from nornir_imageregistration.refine_shared.trust_tiers import (
     LOCK_FRAC_TRIGGER,
     TrustTier,
     assign_trust_tiers,
+    cell_half_size_px,
     demote_disagreeing,
     low_lock_quality_flag,
     mesh_records_from_tiers,
@@ -4905,7 +4906,7 @@ def RefineTransform(stosTransform: nornir_imageregistration.ITransform,
                     f'source_low_content_skip={len(source_content_cache.low_content_ids)} '
                     f'classify_s={classify_s:.3f} zncc_s={zncc_s:.3f}')
 
-                cell_half = float(np.min(np.asarray(settings.cell_size, dtype=np.float64))) * 0.5
+                cell_half = cell_half_size_px(settings.cell_size)
                 measured_ids = {
                     (int(rec.ID[0]), int(rec.ID[1]))
                     for rec in alignment_points
@@ -4942,7 +4943,7 @@ def RefineTransform(stosTransform: nornir_imageregistration.ITransform,
                 n_locked_tier = sum(1 for t in trust_tiers.values() if t == TrustTier.LOCKED)
                 n_prov_tier = sum(1 for t in trust_tiers.values() if t == TrustTier.PROVISIONAL)
                 prettyoutput.Log(
-                    f'trusted-mesh tiers: locked={n_locked_tier} '
+                    f'trusted-mesh tiers (agreement radius {cell_half:g} px = cell/2): locked={n_locked_tier} '
                     f'provisional={n_prov_tier} untrusted='
                     f'{len(trust_tiers) - n_locked_tier - n_prov_tier}')
                 if snap == prev_trusted_snap:
