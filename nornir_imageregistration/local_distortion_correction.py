@@ -4588,6 +4588,8 @@ def RefineTransform(stosTransform: nornir_imageregistration.ITransform,
     finalized_points = {}  # type: AlignmentRecordDict
     finalize_candidates: dict[tuple[int, int], FinalizeCandidateState] = {}
     finalize_settings = FinalizeSettings.from_grid_refinement(settings)
+    prettyoutput.Log(f'finalize: max travel {finalize_settings.max_travel_for_finalization:.3g} px, '
+                     f'stability epsilon {finalize_settings.finalize_stability_epsilon_px:.3g} px')
     runtime_config = get_runtime_config(refresh=True)
     finalized_recheck_mode = runtime_config.finalized_recheck_mode
     finalized_recheck_state = FinalizedRecheckState()

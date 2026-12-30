@@ -68,11 +68,21 @@ class FinalizeEvaluationResult:
 # plus one healthy pair (Refine-grid-trust-questions verification) at neighbouring values.
 DEFAULT_MIN_FINALIZE_PASS: int = 2
 DEFAULT_FINALIZE_STABILITY_PASSES: int = 2
-DEFAULT_FINALIZE_STABILITY_EPSILON_PX: float = 0.5
+# Max peak change between passes that still counts as stable, as a fraction of max_travel_for_finalization (whose
+# default is sqrt(cell side)). 1/32 reproduces the earlier fixed 0.5 px exactly at the Grid16 production cell
+# (Pipelines.xml -CellArea 256: max travel 16 px); a 128 px cell gives 0.35 px. The stable-peak bar now scales with
+# the travel a lock may have, so a coarser or finer cell asks for the same relative repeatability.
+# PROVISIONAL (the 1/32 itself, same settling measurement as above).
+FINALIZE_STABILITY_EPSILON_TRAVEL_FRACTION: float = 1.0 / 32.0
 # Travel, as a multiple of max_travel_for_finalization, that unlocks a finalized cell.
 DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER: float = 1.5
 # PROVISIONAL (same origin and settling measurement as above).
 DEFAULT_WEIGHT_DROP_FRACTION: float = 0.15
+
+
+def finalize_stability_epsilon(max_travel_for_finalization: float) -> float:
+    """Stable-peak tolerance (px) for a lock: ``FINALIZE_STABILITY_EPSILON_TRAVEL_FRACTION`` of the max travel."""
+    return float(max_travel_for_finalization) * FINALIZE_STABILITY_EPSILON_TRAVEL_FRACTION
 
 
 @dataclass(frozen=True)
@@ -82,9 +92,14 @@ class FinalizeSettings:
     max_travel_for_finalization: float
     min_finalize_pass: int = DEFAULT_MIN_FINALIZE_PASS
     finalize_stability_passes: int = DEFAULT_FINALIZE_STABILITY_PASSES
-    finalize_stability_epsilon_px: float = DEFAULT_FINALIZE_STABILITY_EPSILON_PX
+    finalize_stability_epsilon_px: float | None = None  # None: finalize_stability_epsilon(max_travel)
     finalize_unlock_travel_multiplier: float = DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER
     weight_drop_fraction: float = DEFAULT_WEIGHT_DROP_FRACTION
+
+    def __post_init__(self) -> None:
+        if self.finalize_stability_epsilon_px is None:
+            object.__setattr__(self, 'finalize_stability_epsilon_px',
+                               finalize_stability_epsilon(self.max_travel_for_finalization))
 
     @classmethod
     def from_grid_refinement(cls, settings: object) -> FinalizeSettings:
@@ -94,8 +109,7 @@ class FinalizeSettings:
             min_finalize_pass=int(getattr(settings, 'min_finalize_pass', DEFAULT_MIN_FINALIZE_PASS)),
             finalize_stability_passes=int(
                 getattr(settings, 'finalize_stability_passes', DEFAULT_FINALIZE_STABILITY_PASSES)),
-            finalize_stability_epsilon_px=float(
-                getattr(settings, 'finalize_stability_epsilon_px', DEFAULT_FINALIZE_STABILITY_EPSILON_PX)),
+            finalize_stability_epsilon_px=getattr(settings, 'finalize_stability_epsilon_px', None),
             finalize_unlock_travel_multiplier=float(
                 getattr(settings, 'finalize_unlock_travel_multiplier', DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER)),
         )

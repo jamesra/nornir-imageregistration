@@ -17,7 +17,7 @@ from nornir_imageregistration.refine_shared.ring_pose_limits import (
     RING_SCALE_FRACTION_MAX,
 )
 from nornir_imageregistration.refine_shared.finalize import (
-    DEFAULT_FINALIZE_STABILITY_EPSILON_PX,
+    finalize_stability_epsilon,
     DEFAULT_FINALIZE_STABILITY_PASSES,
     DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER,
     DEFAULT_MIN_FINALIZE_PASS,
@@ -183,7 +183,7 @@ class GridRefinement:
         :param max_travel_for_finalization_improvement: When finalized points are checked to see if they need to be nudged, they must move less than this distance to be considered.  If None, no limit is applied
         :param int min_finalize_pass: First pass index (1-based) allowed to lock points; default 2
         :param int finalize_stability_passes: Consecutive stable measurements required before lock; default 2
-        :param float finalize_stability_epsilon_px: Max peak change (px) to count as stable; default 0.5
+        :param float finalize_stability_epsilon_px: Max peak change (px) to count as stable; default max travel / 32 (0.5 px at a 256 px cell)
         :param float finalize_unlock_travel_multiplier: Unlock when transform disagreement exceeds max_travel * this; 0 disables
         :param float inclusion_travel_multiplier: Free points with ‖peak‖ > max_travel * this are excluded from mesh inclusion; default 1.0
         :param int anchor_smooth_min_locks: Minimum locked cells before mesh uses locked-anchor gap-fill; default 3
@@ -278,7 +278,7 @@ class GridRefinement:
             DEFAULT_FINALIZE_STABILITY_PASSES if finalize_stability_passes is None
             else int(finalize_stability_passes))
         self.finalize_stability_epsilon_px = (
-            DEFAULT_FINALIZE_STABILITY_EPSILON_PX if finalize_stability_epsilon_px is None
+            finalize_stability_epsilon(float(self.max_travel_for_finalization)) if finalize_stability_epsilon_px is None
             else float(finalize_stability_epsilon_px))
         self.finalize_unlock_travel_multiplier = (
             DEFAULT_FINALIZE_UNLOCK_TRAVEL_MULTIPLIER if finalize_unlock_travel_multiplier is None
