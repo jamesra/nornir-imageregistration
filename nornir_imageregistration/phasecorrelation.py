@@ -53,10 +53,24 @@ except (ModuleNotFoundError, ImportError):
 # Value predates 7af443e (2025-02-24, moved here from core) with no recorded measurement.
 # PROVISIONAL: settle with peak_ratio / NCC of mosaic Translate and refine cells at 0.5-1.0 on RC2 0943 and RPC3 0195.
 DEFAULT_CORRELATION_COEFFICIENT = 0.65
-# Cross-power magnitudes at or below this are not whitened (no division by ~0). Shared by the batched path.
-# PROVISIONAL: absolute, so it depends on the input's intensity scale; settle by deriving it from the spectrum
-# (a fraction of its max) or the dtype (np.finfo) and checking peak positions are unchanged on RC2 0943 tiles.
-CROSS_POWER_MAGNITUDE_FLOOR = 1e-5
+
+
+def whiten_cross_power(cross_power: NDArray[Any], correlation_coefficient: float) -> NDArray[Any]:
+    """
+    Divide a cross-power spectrum in place by its magnitude to the power *correlation_coefficient*; returns it.
+
+    The magnitude is floored at the smallest positive normal number of the spectrum's dtype (``finfo.tiny``), so only
+    an exact zero is left as zero and every other entry is whitened, whatever the input's intensity scale (8-bit
+    tiles load as 0-255, 16-bit fixtures as 0-65535). This replaces a fixed floor of 1e-5 below which entries were
+    left unwhitened. Shared by the serial (``fft_phase_correlation``) and batched paths.
+    Accepts NumPy or CuPy; ops follow ``cp.get_array_module``.
+    """
+    xp = cp.get_array_module(cross_power)
+    magnitude = xp.absolute(cross_power)
+    xp.fmax(magnitude, xp.finfo(magnitude.dtype).tiny, out=magnitude)  # fmax skips NaN: no invalid-op; a NaN entry stays NaN
+    xp.power(magnitude, xp.asarray(correlation_coefficient, dtype=magnitude.dtype), out=magnitude)
+    cross_power /= magnitude
+    return cross_power
 
 
 def _xp_1d_to_float_pair(values, xp) -> tuple[float, float]:
@@ -413,18 +427,11 @@ def fft_phase_correlation(fft_target: NDArray[Any],
 
     # Step 3: Normalize the cross-power spectrum
     # This step is what makes it "phase correlation" rather than just cross-correlation
-    abs_conj_target_fft = xp.absolute(conj_fft_target)
-
-    # Only normalize values above a small threshold to avoid division by zero
-    mask = abs_conj_target_fft > CROSS_POWER_MAGNITUDE_FLOOR
-
     # The correlation_coefficient controls the type of correlation:
     # - 1.0: Pure phase correlation (normalizes by absolute value)
     # - 0.0: Pearson correlation (no normalization)
     # - 0.65: Default, a blend that often works well in practice
-    conj_fft_target[mask] /= xp.power(abs_conj_target_fft[mask], correlation_coefficient)
-    del mask
-    del abs_conj_target_fft
+    whiten_cross_power(conj_fft_target, correlation_coefficient)
 
     # Step 4: Inverse FFT to get the correlation image
     correlation_image = xp.real(xp.fft.ifft2(conj_fft_target))

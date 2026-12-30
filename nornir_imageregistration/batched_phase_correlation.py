@@ -31,7 +31,7 @@ from nornir_imageregistration.peak_uniqueness import (
     DEFAULT_PEAK_RATIO_EXCLUSION_RADIUS,
     batched_masked_peak_ratios,
 )
-from nornir_imageregistration.phasecorrelation import CROSS_POWER_MAGNITUDE_FLOOR, DEFAULT_CORRELATION_COEFFICIENT
+from nornir_imageregistration.phasecorrelation import DEFAULT_CORRELATION_COEFFICIENT, whiten_cross_power
 
 try:
     import cupy as cp
@@ -112,15 +112,8 @@ def batched_image_phase_correlation(targets: NDArray[np.floating],
     conj *= source_fft
     del target_fft, source_fft
 
-    abs_conj = xp.absolute(conj)
-    # Only normalize entries above a small threshold (matches fft_phase_correlation);
-    # below-threshold entries are divided by 1.0 (left unchanged).
-    # The one literal must match the working precision: a float64 scalar here promoted
-    # denom back to float64 and undid the saving for a float32 stack.
-    denom = xp.where(abs_conj > CROSS_POWER_MAGNITUDE_FLOOR,xp.power(abs_conj, cc),
-                     xp.asarray(1.0, dtype=abs_conj.dtype))
-    conj /= denom
-    del abs_conj, denom
+    # Same whitening as fft_phase_correlation; it keeps the working precision (a float32 stack stays float32).
+    whiten_cross_power(conj, cc)
 
     correlation = xp.real(xp.fft.ifft2(conj, axes=(-2, -1)))
     del conj
