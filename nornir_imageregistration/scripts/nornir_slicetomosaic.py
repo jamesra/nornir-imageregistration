@@ -59,13 +59,6 @@ def __CreateArgParser(ExecArgs=None):
                         dest='scalar'
                         )
 
-    parser.add_argument('-cuda', '-c',
-                        action='store_true',
-                        required=False,
-                        help='Use GPU for calculations if available',
-                        dest='use_cp'
-                        )
-
     return parser
 
 

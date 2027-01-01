@@ -488,7 +488,7 @@ algorithm converges in 5 passes / 53 347 cells vs the CPU-serial 4 passes /
 | numpy   | serial (old CPU default)     | 4      | 92.2     | 463.8   | -                  |
 | numpy   | **batched** (new opt-in)     | 5      | 81.0     | **659.0** | **+42 %**        |
 | cupy    | serial prewarp (old default) | 5      | 106.6    | 500.4   | -                  |
-| cupy    | **thread prewarp** (new default) | 5  | 85.8     | **621.8** | **+24 %**        |
+| cupy    | **thread prewarp** (default in this phase) | 5  | 85.8     | **621.8** | **+24 %**        |
 
 Both backends improved materially once each got the other's lever. After
 equalization the CPU-batched path is the throughput leader (659) and the GPU
@@ -504,9 +504,9 @@ thread-prewarp path is a close second (622); the two are within ~6 %.
   CPU-serial vs CPU-batched mean **0.226 px** / max **0.253** (limits 1.0 / 3.0);
   vs golden CPU-serial 1.857, CPU-batched 1.880 (< 2.2); functional + legacy
   tests pass under the batched default.
-- **Thread prewarp is now the CuPy default.** `_prewarp_thread_dispatch_enabled()`
-  defaults thread dispatch on under CuPy (`serial` token opts out); CPU keeps its
-  multiprocess pool unless `thread` is requested. It is **output-neutral**:
+- **Thread prewarp became the CuPy default in this phase; it is no longer the default.**
+  The RC3 full-section measurement below moved both backends to the process pool;
+  `NORNIR_REFINE_PREWARP_MODE=thread` opts in. Thread prewarp is **output-neutral**:
   cupy serial-prewarp vs thread-prewarp is byte-identical (mean/max **0.0**), so
   it auto-flips per the output-neutral policy. The earlier Grid690 "thread is
   neutral" finding does **not** contradict this: Grid690 has 4 tiles, so there is
@@ -549,11 +549,12 @@ CUDA-stream (GPU) or single-thread-BLAS (CPU) experiments.
 |------------------------------|---------|--------------------------|----------------|
 | `NORNIR_REFINE_BATCHED`      | CuPy    | on                       | output-shifting (validated) |
 | `NORNIR_REFINE_BATCHED`      | NumPy   | **on (new, signed off)** | output-shifting (validated) |
-| `NORNIR_REFINE_PREWARP_MODE=thread` | CuPy | **on (new)**          | output-neutral  |
+| `NORNIR_REFINE_PREWARP_MODE=thread` | CuPy | on (reverted to off by the RC3 section below) | output-neutral  |
 | `NORNIR_REFINE_PREWARP_MODE=cache`  | CuPy | off (no benefit)       | output-neutral  |
 | `NORNIR_REFINE_TILE_PARALLEL`| both    | off (regression)         | output-neutral  |
 
-Two defaults flipped: the CuPy thread prewarp (output-neutral, +24 %) and -
+Two defaults flipped: the CuPy thread prewarp (output-neutral, +24 %; later reverted, see
+Full-section throughput) and -
 after explicit sign-off - the NumPy batched vertex path (output-shifting,
 +42 %). The batched path now defaults on for **both** backends; set
 `NORNIR_REFINE_BATCHED=0` to fall back to the legacy serial peak finder. Parity
