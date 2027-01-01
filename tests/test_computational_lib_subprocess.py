@@ -166,12 +166,11 @@ class TestForkPoolWorkerCombinations(unittest.TestCase):
         SetActiveComputationLib(ComputationLib.numpy)
 
     def test_main_process_init_pool_process_is_noop(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
 
         SetActiveComputationLib(ComputationLib.cupy)
-        if not nornir_imageregistration.UsingCupy():
-            self.skipTest("CuPy runtime probe failed in this environment")
+        self.assertTrue(nornir_imageregistration.UsingCupy())
 
         prev_effective = os.environ.get(NORNIR_COMPUTATIONAL_LIBRARY_ENV)
         prev_pool_worker = os.environ.get(NORNIR_POOL_WORKER_ENV)
@@ -191,11 +190,10 @@ class TestForkPoolWorkerCombinations(unittest.TestCase):
         self.assertEqual(worker["pool_worker"], "1")
 
     def test_fork_worker_after_parent_cupy(self):
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
         self._parent_cupy()
-        if not nornir_imageregistration.UsingCupy():
-            self.skipTest("CuPy runtime probe failed in this environment")
+        self.assertTrue(nornir_imageregistration.UsingCupy())
 
         worker = _run_pool_worker_after_parent(lambda: None, "test-fork-cupy")
         self.assertFalse(worker["using_cupy"])
@@ -219,14 +217,13 @@ class TestForkPoolWorkerCombinations(unittest.TestCase):
 
     def test_parent_cupy_survives_pool_start(self):
         """Main process must stay on CuPy after fork pool workers are spawned."""
-        if not nornir_imageregistration.HasCupy():
-            self.skipTest("CuPy not installed")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest("needs a CUDA device")
         if init_computational_library is None:
             self.skipTest("nornir_buildmanager is not installed")
 
         init_computational_library(argparse.Namespace(computational_library="cupy"))
-        if not nornir_imageregistration.UsingCupy():
-            self.skipTest("CuPy runtime probe failed in this environment")
+        self.assertTrue(nornir_imageregistration.UsingCupy())
 
         worker = _run_pool_worker_after_parent(lambda: None, "parent-cupy-survives")
         self.assertTrue(nornir_imageregistration.UsingCupy())

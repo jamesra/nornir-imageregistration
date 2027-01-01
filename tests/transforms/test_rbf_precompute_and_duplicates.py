@@ -268,7 +268,7 @@ class TestDuplicateGrouping(unittest.TestCase):
         np.testing.assert_array_equal(host_out, _keep_first_oracle(pts))
         cp = _maybe_cupy()
         if cp is None:
-            return
+            self.skipTest("needs a CUDA device")
         device_out = ControlPointBase.RemoveDuplicateControlPoints(cp.asarray(pts))
         gpu_out = ControlPointBase_GPUComponent.RemoveDuplicateControlPoints(cp.asarray(pts))
         np.testing.assert_allclose(_as_host(device_out), host_out, rtol=0, atol=1e-5)

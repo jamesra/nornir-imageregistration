@@ -710,9 +710,10 @@ class TestMosaicArrange(setup_imagetest.TransformTestBase, picklehelper.PickleHe
         self.RPC2_0989_Mosaic_CPU()
 
     def test_RPC2_0989_Mosaic_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            self.RPC2_0989_Mosaic_CPU()
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.RPC2_0989_Mosaic_CPU()
 
     def _resolve_RPC2_0989_volume_paths(self) -> tuple[str, str]:
         """Mosaic file and TilePyramid parent (contains ``004`` etc.) for RPC2 0989 arrange test."""

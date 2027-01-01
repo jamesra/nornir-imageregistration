@@ -217,8 +217,8 @@ class TestTheTwoBranchesAgreeToSolverNoise(unittest.TestCase):
 
 
 @pytest.mark.skipif(
-    nornir_imageregistration.GetComputationModule() is np,
-    reason='requires a CuPy device to exercise the GPU mirror')
+    not nornir_imageregistration.HasCudaDevice(),
+    reason='needs a CUDA device')
 class TestTheGpuMirrorDelegates(unittest.TestCase):
     """The fix's actual property: the device result is now identical, not merely close."""
 

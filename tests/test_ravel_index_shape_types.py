@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 try:
     import cupy
 
-    _HAVE_CUPY = bool(cupy.cuda.is_available())
+    _HAVE_CUPY = nornir_imageregistration.HasCudaDevice()
 except Exception:  # noqa: BLE001 - any CuPy import/driver failure means no GPU check
     _HAVE_CUPY = False
 
@@ -61,7 +61,7 @@ class TestRavelIndexShapeTypes(unittest.TestCase):
         coords = np.array([[0, 0], [4, 6], [2, 3], [1, 6]], dtype=np.int64)
         np.testing.assert_array_equal(index_with_array(image, coords), image[coords[:, 0], coords[:, 1]])
 
-    @unittest.skipUnless(_HAVE_CUPY, "CuPy with a CUDA device is not available")
+    @unittest.skipUnless(_HAVE_CUPY, "needs a CUDA device")
     def test_cupy_coords_tuple_shape_match_numpy(self) -> None:
         """CuPy coords with a tuple shape give the same flat indices as the NumPy path."""
         shape = (300, 517)
@@ -70,7 +70,7 @@ class TestRavelIndexShapeTypes(unittest.TestCase):
         result = nornir_imageregistration.ravel_index(cupy.asarray(coords), shape)
         np.testing.assert_array_equal(cupy.asnumpy(result), expected)
 
-    @unittest.skipUnless(_HAVE_CUPY, "CuPy with a CUDA device is not available")
+    @unittest.skipUnless(_HAVE_CUPY, "needs a CUDA device")
     def test_index_with_array_cupy_image(self) -> None:
         """index_with_array on a CuPy image and CuPy coords stays on the GPU and matches NumPy.
 
@@ -84,7 +84,7 @@ class TestRavelIndexShapeTypes(unittest.TestCase):
         self.assertIsInstance(result, cupy.ndarray)
         np.testing.assert_array_equal(cupy.asnumpy(result), host_image[host_coords[:, 0], host_coords[:, 1]])
 
-    @unittest.skipUnless(_HAVE_CUPY, "CuPy with a CUDA device is not available")
+    @unittest.skipUnless(_HAVE_CUPY, "needs a CUDA device")
     def test_index_with_array_cupy_bool_mask(self) -> None:
         """A CuPy boolean mask (the grid_subdivision use) returns the mask values at the coords."""
         host_mask = np.zeros((64, 96), dtype=bool)

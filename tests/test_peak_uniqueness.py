@@ -111,7 +111,7 @@ class TestFindPeakPeakRatio(unittest.TestCase):
         self.assertTrue(np.all(np.asarray(weights_np) > 0))
 
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         import cupy as cp
         peaks_cp, weights_cp, _ = batched_find_peak(
             cp.asarray(stack), overlap_mask=cp.asarray(mask))

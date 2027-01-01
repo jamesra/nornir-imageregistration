@@ -59,10 +59,11 @@ class TestAssemble(setup_imagetest.ImageTestBase):
         self.CallTransformImage(imageDim=4097)
 
     def test_TransformImageIdentity_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            # Too small to require more than one tile
-            self.CallTransformImage(imageDim=10)
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        # Too small to require more than one tile
+        self.CallTransformImage(imageDim=10)
 
         # Large enough to require more than one tile
         self.CallTransformImage(imageDim=4097)
@@ -93,9 +94,10 @@ class TestAssemble(setup_imagetest.ImageTestBase):
         self.SourceImageToTargetSpace_Translate()
 
     def test_SourceImageToTargetSpace_Translate_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            self.SourceImageToTargetSpace_Translate()
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.SourceImageToTargetSpace_Translate()
 
     def SourceImageToTargetSpace_Translate(self):
         angle = 0
@@ -118,9 +120,10 @@ class TestAssemble(setup_imagetest.ImageTestBase):
         self.SourceImageToTargetSpace_RotateTransform()
 
     def test_SourceImageToTargetSpace_RotateTransform_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            self.SourceImageToTargetSpace_RotateTransform()
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.SourceImageToTargetSpace_RotateTransform()
 
     def SourceImageToTargetSpace_RotateTransform(self):
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.numpy)
@@ -164,26 +167,27 @@ class TestAssemble(setup_imagetest.ImageTestBase):
         self.assertTrue((delta < 0.01).all())
 
     def test_SourceImageToTargetSpace_IdentityTransform_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            '''Transform an image with the identity transform and ensure the output matches the input'''
+        '''Transform an image with the identity transform and ensure the output matches the input'''
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
 
-            arecord = AlignmentRecord(peak=(0, 0), weight=100, angle=0.0)
+        arecord = AlignmentRecord(peak=(0, 0), weight=100, angle=0.0)
 
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
 
-            (fixedImage, warpedImage, transformedImage) = self.Run_SourceImageToTargetSpaceTransform(
-                self.WarpedImagePath,
-                self.WarpedImagePath,
-                arecord,
-                (0, 0),
-                (64, 64))
+        (fixedImage, warpedImage, transformedImage) = self.Run_SourceImageToTargetSpaceTransform(
+            self.WarpedImagePath,
+            self.WarpedImagePath,
+            arecord,
+            (0, 0),
+            (64, 64))
 
-            # nornir_imageregistration.SaveImage("C:\\Temp\\17.png", transformedImage)
+        # nornir_imageregistration.SaveImage("C:\\Temp\\17.png", transformedImage)
 
-            delta = fixedImage[0:64, 0:64] - transformedImage
+        delta = fixedImage[0:64, 0:64] - transformedImage
 
-            # nornir_imageregistration.ShowGrayscale([fixedImage[0:64, 0:64], transformedImage, delta])
-            self.assertTrue((delta < 0.01).all())
+        # nornir_imageregistration.ShowGrayscale([fixedImage[0:64, 0:64], transformedImage, delta])
+        self.assertTrue((delta < 0.01).all())
 
     def test_SourceImageToTargetSpace(self):
         arecord = AlignmentRecord(peak=(22, -4), weight=100, angle=-132.0)
@@ -198,17 +202,18 @@ class TestAssemble(setup_imagetest.ImageTestBase):
                                            transformedImage, bpp=8)
 
     def test_SourceImageToTargetSpace_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            arecord = AlignmentRecord(peak=(22, -4), weight=100, angle=-132.0)
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        arecord = AlignmentRecord(peak=(22, -4), weight=100, angle=-132.0)
 
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
 
-            (fixedImage, warpedImage, transformedImage) = self.Run_SourceImageToTargetSpaceTransform(
-                self.FixedImagePath,
-                self.WarpedImagePath,
-                arecord)
-            nornir_imageregistration.SaveImage(os.path.join(self.VolumeDir, "test_warpedImageToFixedSpace.png"),
-                                               transformedImage.get(), bpp=8)
+        (fixedImage, warpedImage, transformedImage) = self.Run_SourceImageToTargetSpaceTransform(
+            self.FixedImagePath,
+            self.WarpedImagePath,
+            arecord)
+        nornir_imageregistration.SaveImage(os.path.join(self.VolumeDir, "test_warpedImageToFixedSpace.png"),
+                                           transformedImage.get(), bpp=8)
 
     def test_distance_warp_preserves_zbuffer_cval(self):
         """Distance sentinel cval must survive warp for z-buffer compositing."""
@@ -293,10 +298,11 @@ class TestStosFixedMovingAssemble(setup_imagetest.ImageTestBase):
         self.RunStosAssemble(stosFullPath)
 
     def test_GridStosAssemble_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            stosFullPath = os.path.join(self.ImportedDataPath, "..", "Transforms", "FixedMoving_Grid.stos")
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            self.RunStosAssemble(stosFullPath)
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        stosFullPath = os.path.join(self.ImportedDataPath, "..", "Transforms", "FixedMoving_Grid.stos")
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.RunStosAssemble(stosFullPath)
 
     def test_MeshStosAssemble(self):
         stosFullPath = os.path.join(self.ImportedDataPath, "..", "Transforms", "FixedMoving_Mesh.stos")
@@ -304,10 +310,11 @@ class TestStosFixedMovingAssemble(setup_imagetest.ImageTestBase):
         self.RunStosAssemble(stosFullPath)
 
     def test_MeshStosAssemble_GPU(self):
-        if nornir_imageregistration.HasCudaDevice():
-            stosFullPath = os.path.join(self.ImportedDataPath, "..", "Transforms", "FixedMoving_Mesh.stos")
-            nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-            self.RunStosAssemble(stosFullPath)
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
+        stosFullPath = os.path.join(self.ImportedDataPath, "..", "Transforms", "FixedMoving_Mesh.stos")
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.RunStosAssemble(stosFullPath)
 
 
 if __name__ == "__main__":

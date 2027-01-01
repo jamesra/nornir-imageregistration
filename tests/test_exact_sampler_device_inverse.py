@@ -61,8 +61,7 @@ class TestDeviceExactSampler(unittest.TestCase):
     def setUp(self) -> None:
         self._previous = nornir_imageregistration.GetActiveComputationLib()
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-        if not nornir_imageregistration.UsingCupy():
-            self.skipTest('CuPy runtime probe failed (no usable GPU)')
+        self.assertTrue(nornir_imageregistration.UsingCupy())
 
     def tearDown(self) -> None:
         nornir_imageregistration.SetActiveComputationLib(self._previous)

@@ -19,8 +19,7 @@ import nornir_imageregistration
 from nornir_imageregistration.core import _core
 
 
-@unittest.skipUnless(nornir_imageregistration.HasCupy() and nornir_imageregistration.UsingCupy(),
-                     "ConvertImagesInDictGpu requires an active CuPy backend")
+@unittest.skipUnless(nornir_imageregistration.HasCudaDevice(), 'needs a CUDA device')
 class TestBoundedWindowPreservesOutput(unittest.TestCase):
     """A narrow load window must convert every tile, identically to the default window."""
 
@@ -28,6 +27,10 @@ class TestBoundedWindowPreservesOutput(unittest.TestCase):
     N = 40
 
     def setUp(self):
+        # ConvertImagesInDictGpu runs on the active backend, so select CuPy for this test.
+        previous_lib = nornir_imageregistration.GetActiveComputationLib()
+        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
+        self.addCleanup(nornir_imageregistration.SetActiveComputationLib, previous_lib)
         self._tmp = tempfile.TemporaryDirectory()
         root = self._tmp.name
         self.src = os.path.join(root, 'src')

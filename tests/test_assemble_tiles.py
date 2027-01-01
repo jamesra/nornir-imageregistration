@@ -537,7 +537,7 @@ class PMGTests(TestMosaicAssemble):
     def test_AssemblePMG_GPU(self):
         testName = "PMG1"
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
@@ -567,7 +567,7 @@ class PMGTests(TestMosaicAssemble):
 
     def test_AssemblePMG_OneMosaic_GPU(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
 
         testName = "PMG1"
@@ -613,7 +613,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleIDOC_DS1_GPU(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
         tilesDir = self.GetTileFullPath(downsamplePath='001')
@@ -622,7 +622,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleIDOC_DS4_GPU(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
         tilesDir = self.GetTileFullPath(downsamplePath='004')
@@ -653,7 +653,7 @@ class IDOCTests(TestMosaicAssemble):
 
     def test_AssembleIDOC_OneMosaic_DS1_GPU(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         mosaicFiles = self.GetMosaicFiles()
         tilesDir = self.GetTileFullPath(downsamplePath='001')
@@ -677,7 +677,7 @@ class IDOCTests(TestMosaicAssemble):
     def test_AssembleOptimizedTilesIDoc_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.runAssembleOptimizedTilesIDoc()
@@ -721,7 +721,7 @@ class IDOCTests(TestMosaicAssemble):
     def test_AssembleAndTransformTileIDoc_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
 
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         downsamplePath = '004'
@@ -786,7 +786,7 @@ class IDOCTests(TestMosaicAssemble):
     def test_AssembleOptimizedTileIDoc_DS1_GPU(self):
         """Assemble small 512x512 tiles from a transform and image in a mosaic"""
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         downsamplePath = '001'
 
@@ -880,8 +880,8 @@ class TestTilesToImageParallelForkSafety(unittest.TestCase):
 
         env_key = nornir_imageregistration.computational_lib.NORNIR_COMPUTATIONAL_LIBRARY_ENV
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-        if nornir_imageregistration.UsingCupy():
-            self.assertEqual(os.environ.get(env_key), 'cupy')
+        self.assertTrue(nornir_imageregistration.UsingCupy())
+        self.assertEqual(os.environ.get(env_key), 'cupy')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.numpy)
         self.assertEqual(os.environ.get(env_key), 'numpy')
 

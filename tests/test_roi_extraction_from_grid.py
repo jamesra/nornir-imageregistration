@@ -46,7 +46,7 @@ class TestROIExtractionFromGrid(setup_imagetest.ImageTestBase):
 
     def test_grid_division_identity_gpu(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.grid_division_identity()
 
@@ -75,7 +75,7 @@ class TestROIExtractionFromGrid(setup_imagetest.ImageTestBase):
 
     def test_grid_division_offset_gpu(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.grid_division_offset_test_case_builder()
 
@@ -132,7 +132,7 @@ class TestROIExtractionFromGrid(setup_imagetest.ImageTestBase):
 
     def test_grid_division_rotated_gpu(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.grid_division_rotated()
 
@@ -184,13 +184,13 @@ class TestROIExtractionFromGrid(setup_imagetest.ImageTestBase):
                                cell_size=cell_size,
                                grid_dims=grid_dims)
 
-    def test_grid_division_rotated(self):
+    def test_grid_division_inverted(self):
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.numpy)
         self.grid_division_inverted()
 
-    def test_grid_division_rotated_gpu(self):
+    def test_grid_division_inverted_gpu(self):
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
         self.grid_division_inverted()
 

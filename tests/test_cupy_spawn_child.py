@@ -85,15 +85,8 @@ def _run_in(context_name: str, func, *args):
 
 
 def _require_gpu() -> None:
-    if not nornir_imageregistration.HasCupy():
-        pytest.skip('CuPy not installed')
-    previous = nornir_imageregistration.GetActiveComputationLib()
-    try:
-        nornir_imageregistration.SetActiveComputationLib(nornir_imageregistration.ComputationLib.cupy)
-        if not nornir_imageregistration.UsingCupy():
-            pytest.skip('CuPy runtime probe failed (no usable GPU)')
-    finally:
-        nornir_imageregistration.SetActiveComputationLib(previous)
+    if not nornir_imageregistration.HasCudaDevice():
+        pytest.skip('needs a CUDA device')
 
 
 def test_spawned_child_runs_cupy_fft_with_opt_in(child_module) -> None:

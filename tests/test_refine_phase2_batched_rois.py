@@ -433,7 +433,7 @@ class TestBuildAlignmentROIsBatchedParity(unittest.TestCase):
             _alignment_roi_botlefts(points, area))
         self.assertEqual(host.shape, (points.shape[0], 2))
         if not nornir_imageregistration.HasCudaDevice():
-            return
+            self.skipTest('needs a CUDA device')
         import cupy as cupy_mod
         gpu = _alignment_roi_botlefts(cupy_mod.asarray(points), area)
         self.assertTrue(isinstance(gpu, cupy_mod.ndarray))

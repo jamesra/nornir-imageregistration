@@ -7,24 +7,14 @@ import hypothesis
 import hypothesis.strategies as st
 import numpy as np
 
+import nornir_imageregistration
+
 from nornir_imageregistration.phasecorrelation import _scaled_offset_from_center_of_mass
 
 try:
     import cupy as cp
 except (ModuleNotFoundError, ImportError):
     cp = None
-
-
-def _cupy_available() -> bool:
-    if cp is None:
-        return False
-    if getattr(cp, "__name__", "") == "nornir_imageregistration.cupy_thunk":
-        return False
-    try:
-        cp.cuda.runtime.getDeviceCount()
-        return True
-    except Exception:
-        return False
 
 
 def _reference_scaled_offset(
@@ -105,8 +95,8 @@ class TestScaledOffsetFromCenterOfMass(unittest.TestCase):
     def test_cupy_matches_numpy(
         self, shape_and_com: tuple[tuple[int, int], tuple[float, float]]
     ) -> None:
-        if not _cupy_available():
-            self.skipTest("CuPy not available")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
         image_shape, peak_com = shape_and_com
         np_result = _scaled_offset_from_center_of_mass(image_shape, peak_com, np)
         cp_result = _scaled_offset_from_center_of_mass(image_shape, peak_com, cp)

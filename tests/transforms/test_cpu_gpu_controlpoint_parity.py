@@ -6,6 +6,8 @@ import unittest
 
 import numpy as np
 
+import nornir_imageregistration
+
 from nornir_imageregistration.transforms.controlpointbase import ControlPointBase
 from nornir_imageregistration.transforms.landmark import Landmark_CPU, Landmark_GPU
 from nornir_imageregistration.transforms.triangulation import Triangulation, Triangulation_GPUComponent
@@ -15,18 +17,6 @@ try:
     import cupy as cp
 except ImportError:  # pragma: no cover
     cp = None
-
-
-def _cupy_available() -> bool:
-    if cp is None:
-        return False
-    if getattr(cp, "__name__", "") == "nornir_imageregistration.cupy_thunk":
-        return False
-    try:
-        cp.cuda.runtime.getDeviceCount()
-        return True
-    except Exception:
-        return False
 
 
 def _sample_point_pairs() -> np.ndarray:
@@ -53,8 +43,8 @@ class TestCpuGpuControlPointParity(unittest.TestCase):
     """Same inputs → NumPy vs CuPy for dedupe, Flip, and FlipWarped."""
 
     def setUp(self) -> None:
-        if not _cupy_available():
-            self.skipTest("CuPy not available")
+        if not nornir_imageregistration.HasCudaDevice():
+            self.skipTest('needs a CUDA device')
 
     def test_remove_duplicate_control_points_numpy_cupy_match(self) -> None:
         host = _sample_point_pairs()
